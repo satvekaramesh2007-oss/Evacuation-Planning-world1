@@ -136,6 +136,9 @@
   const hudScore = document.getElementById("hudScore");
   const countBarrier = document.getElementById("countBarrier");
   const countExtinguisher = document.getElementById("countExtinguisher");
+  const hudBarrier = document.getElementById("hudBarrier");
+  const hudSpray = document.getElementById("hudSpray");
+  const evacProgress = document.getElementById("evacProgress");
   const toolHint = document.getElementById("toolHint");
   const briefingText = document.getElementById("briefingText");
   const statusText = document.getElementById("statusText");
@@ -327,6 +330,12 @@
 
     countBarrier.textContent = String(state.barriersLeft);
     countExtinguisher.textContent = String(state.extinguishersLeft);
+    if (hudBarrier) hudBarrier.textContent = String(state.barriersLeft);
+    if (hudSpray) hudSpray.textContent = String(state.extinguishersLeft);
+    if (evacProgress) {
+      const pct = state.totalCivilians > 0 ? Math.round((state.evacuated / state.totalCivilians) * 100) : 0;
+      evacProgress.style.width = `${pct}%`;
+    }
 
     if (state.mode === "ready") {
       btnStartPause.textContent = "Start Evacuation";
