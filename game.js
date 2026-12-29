@@ -1089,15 +1089,25 @@
           ctx.fillStyle = "rgba(15, 23, 42, 0.25)";
           ctx.fillRect(x + 6, y + 6, TILE - 12, TILE - 12);
 
-          // Subtle rooftop detail (AC unit / skylight) on deterministic tiles
+          // Subtle rooftop detail (AC unit / skylight / rooftop greenery) on deterministic tiles
           if ((c + r * 3) % 5 === 0) {
             ctx.fillStyle = "#4b6285";
             ctx.fillRect(x + 11, y + 11, 10, 8);
-            ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+            ctx.fillStyle = "rgba(56, 189, 248, 0.26)";
             ctx.fillRect(x + 23, y + 18, 7, 10);
           } else if ((c * 2 + r) % 7 === 0) {
-            ctx.fillStyle = "rgba(148, 163, 184, 0.2)";
+            ctx.fillStyle = "rgba(148, 163, 184, 0.22)";
             ctx.fillRect(x + 10, y + 12, 20, 14);
+          } else if ((c * 3 + r * 5) % 9 === 0) {
+            // Rooftop garden / tree planter
+            ctx.fillStyle = "#166534";
+            ctx.beginPath();
+            ctx.arc(x + TILE / 2, y + TILE / 2, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#22c55e";
+            ctx.beginPath();
+            ctx.arc(x + TILE / 2 - 2, y + TILE / 2 - 2, 4.2, 0, Math.PI * 2);
+            ctx.fill();
           }
         } else if (t === TILE_EXIT) {
           // Clearly marked Safe Zone with glowing border and capacity indicator
@@ -1215,16 +1225,17 @@
       }
     }
 
-    // Environmental switches & gate links (Level 2+)
+    // Environmental switches & gate links (Level 2+) with animated energy pulse
     for (const sw of state.switches) {
       const sp = tileCenter(sw.c, sw.r);
       const col = sw.open ? "#22c55e" : "#f59e0b";
 
-      // Dashed link line to each controlled gate
+      // Animated dashed link line to each controlled gate
       ctx.save();
-      ctx.strokeStyle = sw.open ? "rgba(34, 197, 94, 0.45)" : "rgba(245, 158, 11, 0.45)";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = sw.open ? "rgba(34, 197, 94, 0.55)" : "rgba(245, 158, 11, 0.5)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.lineDashOffset = sw.open ? -state.elapsed * 22 : state.elapsed * 12;
       for (const g of sw.gates) {
         const gp = tileCenter(g.c, g.r);
         ctx.beginPath();
@@ -1234,14 +1245,23 @@
       }
       ctx.setLineDash([]);
 
-      // Switch pad
-      ctx.fillStyle = sw.open ? "rgba(22, 163, 74, 0.28)" : "rgba(180, 83, 9, 0.35)";
+      // Soft pulsing halo behind switch
+      ctx.fillStyle = sw.open ? `rgba(34, 197, 94, ${0.14 + pulse * 0.14})` : `rgba(245, 158, 11, ${0.12 + pulse * 0.1})`;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 19 + pulse * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Switch pad with glow
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = sw.open ? "rgba(22, 163, 74, 0.34)" : "rgba(180, 83, 9, 0.4)";
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, 15, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = col;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
       // Switch label & state
       ctx.fillStyle = "#f8fafc";
@@ -1599,8 +1619,11 @@
           }
         }
         recomputeDistanceField();
-        spawnBurst(sp.x, sp.y, sw.open ? "#22c55e" : "#f59e0b", 8);
-        addPopup(sp.x, sp.y - 12, `${sw.label}: ${sw.open ? "OPEN" : "CLOSED"}`, sw.open ? "#4ade80" : "#fbbf24");
+        const swColor = sw.open ? "#4ade80" : "#fbbf24";
+        spawnBurst(sp.x, sp.y, swColor, 12);
+        state.rings.push({ x: sp.x, y: sp.y, r: 10, life: 0.55, maxLife: 0.55, color: swColor });
+        audio.play(sw.open ? 680 : 360, 0.1, "triangle");
+        addPopup(sp.x, sp.y - 12, `${sw.label}: ${sw.open ? "OPEN" : "CLOSED"}`, swColor);
         statusText.textContent = `${sw.label} switched ${sw.open ? "OPEN" : "CLOSED"} — routes updated.`;
         return;
       }
