@@ -186,6 +186,7 @@
     civilians: [],
     particles: [],
     popups: [],
+    rings: [], // expanding safe-zone evacuation shockwave rings
     distField: [], // BFS distance to nearest exit
     dragging: false,
     lastDragPoint: null,
@@ -232,6 +233,7 @@
     state.beacons = [];
     state.particles = [];
     state.popups = [];
+    state.rings = [];
     state.fires = new Map();
     state.exits = [];
     state.grid = [];
@@ -246,7 +248,7 @@
           row.push(TILE_WALL);
         } else if (ch === "E") {
           row.push(TILE_EXIT);
-          state.exits.push({ c, r });
+          state.exits.push({ c, r, count: 0, capacity: 8 });
         } else {
           row.push(TILE_EMPTY);
         }
@@ -562,6 +564,13 @@
       if (pop.life <= 0) state.popups.splice(i, 1);
     }
 
+    for (let i = state.rings.length - 1; i >= 0; i--) {
+      const ring = state.rings[i];
+      ring.r += 58 * dt;
+      ring.life -= dt;
+      if (ring.life <= 0) state.rings.splice(i, 1);
+    }
+
     // Keep idle/evacuated sprite animations alive even when not running
     for (const civ of state.civilians) {
       if (civ.evacuated) {
@@ -608,10 +617,14 @@
         civ.status = "evacuated";
         civ.vx = 0;
         civ.vy = 0;
+        const exitObj = state.exits.find((ex) => ex.c === c && ex.r === r);
+        if (exitObj) exitObj.count++;
         state.evacuated++;
         state.score += 100 + Math.round(civ.hp * 0.5);
-        addPopup(civ.x, civ.y - 6, "+Safe", "#22c55e");
-        spawnBurst(civ.x, civ.y, "#22c55e", 10);
+        addPopup(civ.x, civ.y - 8, "+SAFE!", "#4ade80");
+        spawnBurst(civ.x, civ.y, "#4ade80", 14);
+        state.rings.push({ x: civ.x, y: civ.y, r: 8, life: 0.6, maxLife: 0.6, color: "#4ade80" });
+        updateUI();
         continue;
       }
 
@@ -906,26 +919,38 @@
             ctx.fillRect(x + 10, y + 12, 20, 14);
           }
         } else if (t === TILE_EXIT) {
-          // Clearly marked Safe Zone
+          // Clearly marked Safe Zone with glowing border and capacity indicator
+          const exitObj = state.exits.find((ex) => ex.c === c && ex.r === r);
+          const count = exitObj ? exitObj.count : 0;
+          const cap = exitObj ? exitObj.capacity : 8;
+          const ratio = Math.min(1, count / cap);
+
+          ctx.save();
           ctx.fillStyle = `rgba(22, 163, 74, ${0.34 + pulse * 0.24})`;
           ctx.fillRect(x, y, TILE, TILE);
 
+          ctx.shadowColor = "#4ade80";
+          ctx.shadowBlur = 10 + pulse * 6;
           ctx.strokeStyle = "#4ade80";
           ctx.lineWidth = 2.5;
           ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+          ctx.restore();
 
-          // Pulsing inner safe ring
-          ctx.strokeStyle = `rgba(187, 247, 208, ${0.55 + pulse * 0.35})`;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(x + TILE / 2, y + TILE / 2, 12 + pulse * 2.5, 0, Math.PI * 2);
-          ctx.stroke();
+          // Capacity bar at bottom of safe zone tile
+          ctx.fillStyle = "rgba(5, 46, 22, 0.85)";
+          ctx.fillRect(x + 5, y + TILE - 9, TILE - 10, 4);
+          ctx.fillStyle = ratio >= 1 ? "#fbbf24" : "#4ade80";
+          ctx.fillRect(x + 5, y + TILE - 9, (TILE - 10) * ratio, 4);
 
           ctx.fillStyle = "#f0fdf4";
           ctx.font = "800 9px system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("SAFE", x + TILE / 2, y + TILE / 2);
+          ctx.fillText("SAFE", x + TILE / 2, y + 12);
+
+          ctx.fillStyle = "#bbf7d0";
+          ctx.font = "bold 8px system-ui, sans-serif";
+          ctx.fillText(`${count}/${cap}`, x + TILE / 2, y + 23);
         } else if (t === TILE_BARRIER) {
           // Blocked Area / Hazard-striped Roadblock
           ctx.fillStyle = "#451a03";
@@ -1212,6 +1237,17 @@
         ctx.fillRect(civ.x - w / 2, civ.y - 13, w * Math.max(0, civ.hp / 100), 3);
       }
     }
+
+    // Expanding evacuation success rings
+    for (const ring of state.rings) {
+      ctx.globalAlpha = Math.max(0, ring.life / ring.maxLife);
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
 
     // Particles
     for (const p of state.particles) {
