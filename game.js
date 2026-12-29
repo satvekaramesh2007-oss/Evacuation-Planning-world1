@@ -264,9 +264,12 @@
           y: center.y + Math.sin(angle) * radius,
           vx: 0,
           vy: 0,
-          speed: 50 + Math.random() * 14,
+          angle: 0,
+          speed: 48 + Math.random() * 18,
           hp: 100,
           panic: 0,
+          status: "waiting", // waiting | moving | evacuated
+          evacuated: false,
           bob: Math.random() * Math.PI * 2
         });
       }
@@ -520,6 +523,17 @@
       if (pop.life <= 0) state.popups.splice(i, 1);
     }
 
+    // Keep idle/evacuated sprite animations alive even when not running
+    for (const civ of state.civilians) {
+      if (civ.evacuated) {
+        civ.status = "evacuated";
+        civ.bob += dt * 3.5;
+      } else if (state.mode !== "running") {
+        civ.status = "waiting";
+        civ.bob += dt * 2.8;
+      }
+    }
+
     if (state.mode !== "running") return;
 
     const scaledDt = dt * state.speed;
@@ -543,18 +557,22 @@
 
     for (let i = state.civilians.length - 1; i >= 0; i--) {
       const civ = state.civilians[i];
-      civ.bob += scaledDt * 8;
+      if (civ.evacuated) continue;
+      civ.bob += scaledDt * 9;
 
       const { c, r } = worldToTile(civ.x, civ.y);
       if (!inBounds(c, r)) continue;
 
-      // Reached exit?
+      // Reached safe zone?
       if (state.grid[r][c] === TILE_EXIT) {
+        civ.evacuated = true;
+        civ.status = "evacuated";
+        civ.vx = 0;
+        civ.vy = 0;
         state.evacuated++;
         state.score += 100 + Math.round(civ.hp * 0.5);
         addPopup(civ.x, civ.y - 6, "+Safe", "#22c55e");
         spawnBurst(civ.x, civ.y, "#22c55e", 10);
-        state.civilians.splice(i, 1);
         continue;
       }
 
@@ -640,6 +658,8 @@
       const speed = civ.speed * (1 + civ.panic * 0.25);
       const nextX = civ.x + dirX * speed * scaledDt;
       const nextY = civ.y + dirY * speed * scaledDt;
+      const prevX = civ.x;
+      const prevY = civ.y;
 
       // Axis-separated wall collision
       const radius = 6.5;
@@ -656,6 +676,18 @@
         civ.y = nextY;
       }
 
+      const moved = Math.hypot(civ.x - prevX, civ.y - prevY);
+      if (moved > 0.08) {
+        civ.status = "moving";
+        civ.angle = Math.atan2(civ.y - prevY, civ.x - prevX);
+        civ.vx = dirX * speed;
+        civ.vy = dirY * speed;
+      } else {
+        civ.status = "waiting";
+        civ.vx = 0;
+        civ.vy = 0;
+      }
+
       if (civ.hp <= 0) {
         state.lost++;
         addPopup(civ.x, civ.y, "Lost!", "#f43f5e");
@@ -664,8 +696,9 @@
       }
     }
 
-    // Win / Lose checks
-    if (state.civilians.length === 0) {
+    // Win / Lose checks (count only active non-evacuated civilians)
+    const remainingActive = state.civilians.filter((civ) => !civ.evacuated).length;
+    if (remainingActive === 0) {
       if (state.evacuated > state.lost) {
         state.score += Math.max(0, Math.round(state.timeLeft * 5));
         endGame("won");
@@ -947,38 +980,109 @@
       ctx.fill();
     }
 
-    // Civilians
+    // Animated Civilian Sprites (waiting | moving | evacuated)
     for (const civ of state.civilians) {
-      const bob = Math.sin(civ.bob) * 1.1;
       ctx.save();
+      const isEvac = civ.evacuated || civ.status === "evacuated";
+      const isMoving = !isEvac && civ.status === "moving";
+      const bob = isMoving ? Math.sin(civ.bob) * 1.6 : Math.sin(civ.bob) * 0.6;
+      const breathe = isEvac ? 1 + Math.sin(civ.bob) * 0.06 : 1;
+
       ctx.translate(civ.x, civ.y + bob);
 
-      // Shadow
-      ctx.fillStyle = "rgba(0,0,0,0.38)";
+      // Ground shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
       ctx.beginPath();
-      ctx.arc(0, 3, 7, 0, Math.PI * 2);
+      ctx.ellipse(0, 5, isMoving ? 6.5 : 6, 3.2, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Body
-      ctx.fillStyle = civ.hp < 50 ? "#fda4af" : civ.panic > 0.35 ? "#fde047" : "#f8fafc";
-      ctx.beginPath();
-      ctx.arc(0, 0, 6.8, 0, Math.PI * 2);
-      ctx.fill();
+      if (isEvac) {
+        // Safely evacuated sprite: calm emerald glow + checkmark badge
+        ctx.scale(breathe, breathe);
+        ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+        ctx.fillStyle = "#22c55e";
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#dcfce7";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
 
-      // HP indicator when injured
-      if (civ.hp < 99) {
-        const w = 14;
-        ctx.fillStyle = "#0f172a";
-        ctx.fillRect(-w / 2, -12, w, 3);
-        ctx.fillStyle = civ.hp > 50 ? "#22c55e" : "#f43f5e";
-        ctx.fillRect(-w / 2, -12, w * Math.max(0, civ.hp / 100), 3);
+        // Checkmark
+        ctx.strokeStyle = "#052e16";
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(-2.6, 0.2);
+        ctx.lineTo(-0.7, 2.2);
+        ctx.lineTo(2.9, -2);
+        ctx.stroke();
+      } else if (isMoving) {
+        // Moving sprite: rotated torso/head + animated stride swing
+        ctx.rotate(civ.angle);
+        const swing = Math.sin(civ.bob) * 2.8;
+
+        // Animated feet/arms
+        ctx.fillStyle = civ.panic > 0.35 ? "#facc15" : "#7dd3fc";
+        ctx.beginPath();
+        ctx.arc(swing, -5.8, 2.2, 0, Math.PI * 2);
+        ctx.arc(-swing, 5.8, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Shoulders/torso
+        ctx.fillStyle = civ.hp < 50 ? "#fb7185" : civ.panic > 0.35 ? "#fde047" : "#38bdf8";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5.8, 7.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Head
+        ctx.fillStyle = "#f8fafc";
+        ctx.beginPath();
+        ctx.arc(2.6, 0, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Waiting sprite: stationary circle with pulsing amber ring
+        const ring = 8.5 + Math.sin(civ.bob) * 1.4;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(0, 0, ring, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = civ.hp < 50 ? "#fda4af" : "#f1f5f9";
+        ctx.beginPath();
+        ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Small center head dot
+        ctx.fillStyle = "#94a3b8";
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       ctx.restore();
+
+      // Health bar (always upright above injured active civilians)
+      if (!isEvac && civ.hp < 99) {
+        const w = 14;
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(civ.x - w / 2, civ.y - 13, w, 3);
+        ctx.fillStyle = civ.hp > 50 ? "#22c55e" : "#f43f5e";
+        ctx.fillRect(civ.x - w / 2, civ.y - 13, w * Math.max(0, civ.hp / 100), 3);
+      }
     }
 
     // Particles
