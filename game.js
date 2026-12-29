@@ -706,28 +706,76 @@
   function draw() {
     ctx.clearRect(0, 0, WORLD_W, WORLD_H);
 
-    // Blueprint floor background
-    ctx.fillStyle = "#0e192b";
+    // Base city ground (park/sidewalk stone tone)
+    ctx.fillStyle = "#162436";
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
-    // Subtle grid
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.06)";
-    ctx.lineWidth = 1;
-    for (let c = 0; c <= COLS; c++) {
-      ctx.beginPath();
-      ctx.moveTo(c * TILE, 0);
-      ctx.lineTo(c * TILE, WORLD_H);
-      ctx.stroke();
-    }
-    for (let r = 0; r <= ROWS; r++) {
-      ctx.beginPath();
-      ctx.moveTo(0, r * TILE);
-      ctx.lineTo(WORLD_W, r * TILE);
-      ctx.stroke();
+    const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 4.2);
+
+    // Pass 1: Roads & pathways (walkable tiles)
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = state.grid[r][c];
+        if (t === TILE_WALL) continue;
+
+        const x = c * TILE;
+        const y = r * TILE;
+
+        // Check if adjacent to a wall (sidewalk/pathway border) vs open road
+        const openN = r > 0 && state.grid[r - 1][c] !== TILE_WALL;
+        const openS = r < ROWS - 1 && state.grid[r + 1][c] !== TILE_WALL;
+        const openW = c > 0 && state.grid[r][c - 1] !== TILE_WALL;
+        const openE = c < COLS - 1 && state.grid[r][c + 1] !== TILE_WALL;
+        const isRoad = (openN && openS) || (openW && openE);
+
+        if (isRoad) {
+          // Asphalt road surface
+          ctx.fillStyle = "#1c2635";
+          ctx.fillRect(x, y, TILE, TILE);
+
+          // Subtle asphalt curb highlight
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
+
+          // Dashed road lane markings
+          ctx.strokeStyle = "rgba(226, 232, 240, 0.22)";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([6, 6]);
+          if (openW && openE && (!openN || !openS)) {
+            ctx.beginPath();
+            ctx.moveTo(x, y + TILE / 2);
+            ctx.lineTo(x + TILE, y + TILE / 2);
+            ctx.stroke();
+          } else if (openN && openS && (!openW || !openE)) {
+            ctx.beginPath();
+            ctx.moveTo(x + TILE / 2, y);
+            ctx.lineTo(x + TILE / 2, y + TILE);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        } else {
+          // Lighter pedestrian pathway / plaza tile
+          ctx.fillStyle = "#243447";
+          ctx.fillRect(x, y, TILE, TILE);
+          ctx.strokeStyle = "rgba(203, 213, 225, 0.12)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
+        }
+      }
     }
 
-    // Tiles
-    const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 4.2);
+    // Pass 2: Building shadows
+    ctx.fillStyle = "rgba(2, 6, 14, 0.42)";
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (state.grid[r][c] === TILE_WALL) {
+          ctx.fillRect(c * TILE + 5, r * TILE + 6, TILE, TILE);
+        }
+      }
+    }
+
+    // Pass 3: Buildings, Safe Zones, and Blocked Barriers
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const t = state.grid[r][c];
@@ -735,35 +783,75 @@
         const y = r * TILE;
 
         if (t === TILE_WALL) {
-          ctx.fillStyle = "#1f2e48";
+          // City building rooftop with varied slate/indigo tones
+          const hash = (c * 17 + r * 31) % 3;
+          ctx.fillStyle = hash === 0 ? "#2c3d59" : hash === 1 ? "#334766" : "#273750";
           ctx.fillRect(x, y, TILE, TILE);
-          ctx.strokeStyle = "#334b73";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
-        } else if (t === TILE_EXIT) {
-          ctx.fillStyle = `rgba(34, 197, 94, ${0.28 + pulse * 0.22})`;
-          ctx.fillRect(x, y, TILE, TILE);
-          ctx.strokeStyle = "#22c55e";
+
+          // Roof parapet bevel
+          ctx.strokeStyle = "#486084";
           ctx.lineWidth = 2;
+          ctx.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
+
+          // Inner recessed roof panel
+          ctx.fillStyle = "rgba(15, 23, 42, 0.25)";
+          ctx.fillRect(x + 6, y + 6, TILE - 12, TILE - 12);
+
+          // Subtle rooftop detail (AC unit / skylight) on deterministic tiles
+          if ((c + r * 3) % 5 === 0) {
+            ctx.fillStyle = "#4b6285";
+            ctx.fillRect(x + 11, y + 11, 10, 8);
+            ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+            ctx.fillRect(x + 23, y + 18, 7, 10);
+          } else if ((c * 2 + r) % 7 === 0) {
+            ctx.fillStyle = "rgba(148, 163, 184, 0.2)";
+            ctx.fillRect(x + 10, y + 12, 20, 14);
+          }
+        } else if (t === TILE_EXIT) {
+          // Clearly marked Safe Zone
+          ctx.fillStyle = `rgba(22, 163, 74, ${0.34 + pulse * 0.24})`;
+          ctx.fillRect(x, y, TILE, TILE);
+
+          ctx.strokeStyle = "#4ade80";
+          ctx.lineWidth = 2.5;
           ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
 
-          ctx.fillStyle = "#dcfce7";
-          ctx.font = "bold 10px system-ui, sans-serif";
+          // Pulsing inner safe ring
+          ctx.strokeStyle = `rgba(187, 247, 208, ${0.55 + pulse * 0.35})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x + TILE / 2, y + TILE / 2, 12 + pulse * 2.5, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = "#f0fdf4";
+          ctx.font = "800 9px system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("EXIT", x + TILE / 2, y + TILE / 2);
+          ctx.fillText("SAFE", x + TILE / 2, y + TILE / 2);
         } else if (t === TILE_BARRIER) {
-          ctx.fillStyle = "#92400e";
+          // Blocked Area / Hazard-striped Roadblock
+          ctx.fillStyle = "#451a03";
           ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
-          ctx.strokeStyle = "#f59e0b";
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x + 3, y + 3, TILE - 6, TILE - 6);
+          ctx.clip();
+          ctx.fillStyle = "#f59e0b";
+          for (let i = -TILE; i < TILE * 2; i += 10) {
+            ctx.beginPath();
+            ctx.moveTo(x + i, y + TILE);
+            ctx.lineTo(x + i + 5, y + TILE);
+            ctx.lineTo(x + i + 17, y);
+            ctx.lineTo(x + i + 12, y);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          ctx.strokeStyle = "#fbbf24";
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 3, y + 3, TILE - 6, TILE - 6);
-          ctx.beginPath();
-          ctx.moveTo(x + 8, y + 8);
-          ctx.lineTo(x + TILE - 8, y + TILE - 8);
-          ctx.moveTo(x + TILE - 8, y + 8);
-          ctx.lineTo(x + 8, y + TILE - 8);
-          ctx.stroke();
         }
       }
     }
@@ -776,8 +864,8 @@
       if (state.tool === "extinguisher") {
         const p = tileCenter(c, r);
         ctx.save();
-        ctx.strokeStyle = "rgba(125, 211, 252, 0.7)";
-        ctx.fillStyle = "rgba(125, 211, 252, 0.12)";
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.8)";
+        ctx.fillStyle = "rgba(125, 211, 252, 0.14)";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(p.x, p.y, TILE * 1.65, 0, Math.PI * 2);
@@ -785,25 +873,34 @@
         ctx.stroke();
         ctx.restore();
       } else {
-        ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
+        ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
         ctx.fillRect(hx, hy, TILE, TILE);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.5)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(hx + 1, hy + 1, TILE - 2, TILE - 2);
       }
     }
 
-    // Guide beacons
+    // Guide beacons (high-contrast cyan evacuation route markers)
     for (const b of state.beacons) {
       ctx.save();
       ctx.translate(b.x, b.y);
       const angle = Math.atan2(b.dy, b.dx);
       ctx.rotate(angle);
 
-      ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+      ctx.fillStyle = "rgba(56, 189, 248, 0.24)";
       ctx.beginPath();
       ctx.arc(0, 0, 14, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.65)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.beginPath();
       ctx.moveTo(-7, 0);
       ctx.lineTo(7, 0);
@@ -814,15 +911,29 @@
       ctx.restore();
     }
 
-    // Fires
+    // Fires / Dangerous Areas with pulsing hazard ring
     for (const f of state.fires.values()) {
       const p = tileCenter(f.c, f.r);
       const flick = Math.sin(state.elapsed * 9 + f.phase) * 3;
       const r = 13 + flick * 0.4;
 
+      // Danger zone perimeter
+      ctx.fillStyle = `rgba(239, 68, 68, ${0.14 + pulse * 0.08})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, TILE * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(248, 113, 113, ${0.45 + pulse * 0.3})`;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, TILE * 0.85, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
       const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, r + 9);
-      grad.addColorStop(0, "rgba(254, 240, 138, 0.95)");
-      grad.addColorStop(0.45, "rgba(249, 115, 22, 0.9)");
+      grad.addColorStop(0, "rgba(254, 240, 138, 0.96)");
+      grad.addColorStop(0.45, "rgba(249, 115, 22, 0.92)");
       grad.addColorStop(1, "rgba(239, 68, 68, 0)");
 
       ctx.fillStyle = grad;
@@ -830,7 +941,7 @@
       ctx.arc(p.x, p.y, r + 9, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = "#fef08a";
+      ctx.fillStyle = "#fef9c3";
       ctx.beginPath();
       ctx.arc(p.x, p.y - 1, 5 + flick * 0.25, 0, Math.PI * 2);
       ctx.fill();
@@ -843,13 +954,13 @@
       ctx.translate(civ.x, civ.y + bob);
 
       // Shadow
-      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.fillStyle = "rgba(0,0,0,0.38)";
       ctx.beginPath();
       ctx.arc(0, 3, 7, 0, Math.PI * 2);
       ctx.fill();
 
       // Body
-      ctx.fillStyle = civ.hp < 50 ? "#fda4af" : civ.panic > 0.35 ? "#fde047" : "#e2e8f0";
+      ctx.fillStyle = civ.hp < 50 ? "#fda4af" : civ.panic > 0.35 ? "#fde047" : "#f8fafc";
       ctx.beginPath();
       ctx.arc(0, 0, 6.8, 0, Math.PI * 2);
       ctx.fill();
