@@ -142,6 +142,7 @@
   const toolHint = document.getElementById("toolHint");
   const briefingText = document.getElementById("briefingText");
   const statusText = document.getElementById("statusText");
+  const selectionStatus = document.getElementById("selectionStatus");
   const btnStartPause = document.getElementById("btnStartPause");
   const btnReset = document.getElementById("btnReset");
   const btnSpeed = document.getElementById("btnSpeed");
@@ -180,7 +181,7 @@
     dragging: false,
     lastDragPoint: null,
     hoverTile: null,
-    selectedCivilianId: null
+    selectedIds: new Set()
   };
 
   let lastFrame = 0;
@@ -278,7 +279,7 @@
     }
 
     state.totalCivilians = state.civilians.length;
-    state.selectedCivilianId = null;
+    state.selectedIds.clear();
     levelSelect.value = String(idx);
     briefingText.textContent = lvl.briefing;
     overlay.hidden = true;
@@ -343,6 +344,8 @@
       evacProgress.style.width = `${pct}%`;
     }
 
+    updateSelectionUI();
+
     if (state.mode === "ready") {
       btnStartPause.textContent = "Start Evacuation";
       statusText.textContent = "Plan your route or click Start Evacuation. Space pauses/resumes.";
@@ -355,6 +358,29 @@
     }
 
     btnSpeed.textContent = `${state.speed}x Speed`;
+  }
+
+  function updateSelectionUI() {
+    if (!selectionStatus) return;
+    // Prune evacuated or lost IDs
+    for (const id of Array.from(state.selectedIds)) {
+      const civ = state.civilians.find((c) => c.id === id && !c.evacuated);
+      if (!civ) state.selectedIds.delete(id);
+    }
+    const count = state.selectedIds.size;
+    if (count === 0) {
+      selectionStatus.textContent = "Selected: None";
+      selectionStatus.classList.remove("has-selection");
+    } else if (count === 1) {
+      const [id] = state.selectedIds;
+      selectionStatus.textContent = `Selected: Civilian #${id}`;
+      selectionStatus.classList.add("has-selection");
+    } else {
+      const ids = Array.from(state.selectedIds).slice(0, 4).map((id) => `#${id}`).join(", ");
+      const extra = count > 4 ? ` +${count - 4}` : "";
+      selectionStatus.textContent = `Selected: ${count} (${ids}${extra})`;
+      selectionStatus.classList.add("has-selection");
+    }
   }
 
   function setTool(tool) {
@@ -1000,7 +1026,7 @@
     // Draw planned evacuation paths for all civilians (selected path highlighted)
     for (const civ of state.civilians) {
       if (civ.evacuated || !civ.path || civ.path.length === 0) continue;
-      const isSelected = civ.id === state.selectedCivilianId;
+      const isSelected = state.selectedIds.has(civ.id);
 
       ctx.save();
       ctx.beginPath();
@@ -1038,7 +1064,7 @@
     // Animated Civilian Sprites (waiting | moving | evacuated)
     for (const civ of state.civilians) {
       ctx.save();
-      const isSelected = civ.id === state.selectedCivilianId;
+      const isSelected = state.selectedIds.has(civ.id);
       const isEvac = civ.evacuated || civ.status === "evacuated";
       const isMoving = !isEvac && civ.status === "moving";
       const bob = isMoving ? Math.sin(civ.bob) * 1.6 : Math.sin(civ.bob) * 0.6;
@@ -1213,24 +1239,44 @@
     canvas.setPointerCapture(e.pointerId);
     const pt = getCanvasCoords(e);
 
-    // Clicking on a civilian selects them
+    // Clicking on a civilian selects them (Shift/Ctrl/Meta toggles multi-select)
     const clickedCiv = findCivilianAt(pt.x, pt.y);
     if (clickedCiv && state.tool === "beacon") {
-      state.selectedCivilianId = clickedCiv.id;
-      statusText.textContent = `Civilian #${clickedCiv.id} selected — click map destinations to plot a route (right-click to clear, Esc to deselect).`;
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        if (state.selectedIds.has(clickedCiv.id)) {
+          state.selectedIds.delete(clickedCiv.id);
+        } else {
+          state.selectedIds.add(clickedCiv.id);
+        }
+      } else {
+        state.selectedIds.clear();
+        state.selectedIds.add(clickedCiv.id);
+      }
+      updateSelectionUI();
+      const count = state.selectedIds.size;
+      statusText.textContent =
+        count > 0
+          ? `${count} civilian${count > 1 ? "s" : ""} selected — click map destinations to plot a route (Shift+Click to add/remove, right-click to clear).`
+          : "Selection cleared. Click any civilian to plan their route.";
       spawnBurst(clickedCiv.x, clickedCiv.y, "#38bdf8", 6);
       return;
     }
 
-    // If a civilian is selected and Guide tool is active, click adds a route destination waypoint
-    if (state.selectedCivilianId !== null && state.tool === "beacon") {
-      const sel = state.civilians.find((c) => c.id === state.selectedCivilianId && !c.evacuated);
+    // If civilians are selected and Guide tool is active, click adds a route waypoint for all selected
+    if (state.selectedIds.size > 0 && state.tool === "beacon") {
       const { c, r } = worldToTile(pt.x, pt.y);
-      if (sel && inBounds(c, r) && !isSolid(c, r)) {
+      if (inBounds(c, r) && !isSolid(c, r)) {
         const dest = tileCenter(c, r);
-        sel.path.push({ x: dest.x, y: dest.y });
-        spawnBurst(dest.x, dest.y, "#38bdf8", 5);
-        addPopup(dest.x, dest.y - 8, `WP ${sel.path.length}`, "#7dd3fc");
+        let maxWp = 0;
+        for (const id of state.selectedIds) {
+          const sel = state.civilians.find((civ) => civ.id === id && !civ.evacuated);
+          if (sel) {
+            sel.path.push({ x: dest.x, y: dest.y });
+            if (sel.path.length > maxWp) maxWp = sel.path.length;
+          }
+        }
+        spawnBurst(dest.x, dest.y, "#38bdf8", 6);
+        addPopup(dest.x, dest.y - 8, `WP ${maxWp}`, "#7dd3fc");
         return;
       }
     }
@@ -1242,12 +1288,16 @@
 
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    if (state.selectedCivilianId !== null) {
-      const sel = state.civilians.find((c) => c.id === state.selectedCivilianId);
-      if (sel) {
-        sel.path = [];
-        statusText.textContent = `Cleared route for Civilian #${sel.id}.`;
+    if (state.selectedIds.size > 0) {
+      let cleared = 0;
+      for (const id of state.selectedIds) {
+        const sel = state.civilians.find((c) => c.id === id);
+        if (sel) {
+          sel.path = [];
+          cleared++;
+        }
       }
+      statusText.textContent = `Cleared route${cleared > 1 ? "s" : ""} for ${cleared} selected civilian${cleared > 1 ? "s" : ""}.`;
     }
   });
 
@@ -1314,7 +1364,8 @@
       }
       updateUI();
     } else if (e.key === "Escape") {
-      state.selectedCivilianId = null;
+      state.selectedIds.clear();
+      updateSelectionUI();
       statusText.textContent = "Selection cleared. Click any civilian to plan their route.";
     } else if (e.key === "1") setTool("beacon");
     else if (e.key === "2") setTool("barrier");
