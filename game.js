@@ -96,6 +96,24 @@
         "###########EE###########"
       ],
       fires: [{ c: 11, r: 6 }, { c: 12, r: 6 }],
+      switches: [
+        {
+          id: "A",
+          c: 7,
+          r: 1,
+          open: false,
+          label: "Gate A",
+          gates: [{ c: 11, r: 5 }, { c: 12, r: 5 }]
+        },
+        {
+          id: "B",
+          c: 16,
+          r: 13,
+          open: true,
+          label: "Gate B",
+          gates: [{ c: 11, r: 13 }, { c: 12, r: 13 }]
+        }
+      ],
       spawns: [
         { c: 2, r: 12, n: 4 },
         { c: 21, r: 12, n: 4 },
@@ -193,6 +211,7 @@
     grid: [],
     exits: [],
     fires: new Map(), // key "c,r" -> { c, r, hp, pulse }
+    switches: [], // environmental switches that toggle gates
     beacons: [], // { x, y, dx, dy }
     civilians: [],
     particles: [],
@@ -252,6 +271,7 @@
     state.popups = [];
     state.rings = [];
     state.fires = new Map();
+    state.switches = [];
     state.exits = [];
     state.grid = [];
     state.civilians = [];
@@ -284,6 +304,25 @@
         intensity: 1,
         phase: Math.random() * Math.PI * 2
       });
+    }
+
+    if (lvl.switches) {
+      for (const sw of lvl.switches) {
+        const clone = {
+          id: sw.id,
+          c: sw.c,
+          r: sw.r,
+          open: sw.open,
+          label: sw.label,
+          gates: sw.gates.map((g) => ({ c: g.c, r: g.r }))
+        };
+        state.switches.push(clone);
+        for (const g of clone.gates) {
+          if (inBounds(g.c, g.r)) {
+            state.grid[g.r][g.c] = clone.open ? TILE_EMPTY : TILE_BARRIER;
+          }
+        }
+      }
     }
 
     let id = 1;
@@ -1091,6 +1130,46 @@
       }
     }
 
+    // Environmental switches & gate links (Level 2+)
+    for (const sw of state.switches) {
+      const sp = tileCenter(sw.c, sw.r);
+      const col = sw.open ? "#22c55e" : "#f59e0b";
+
+      // Dashed link line to each controlled gate
+      ctx.save();
+      ctx.strokeStyle = sw.open ? "rgba(34, 197, 94, 0.45)" : "rgba(245, 158, 11, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      for (const g of sw.gates) {
+        const gp = tileCenter(g.c, g.r);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(gp.x, gp.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Switch pad
+      ctx.fillStyle = sw.open ? "rgba(22, 163, 74, 0.28)" : "rgba(180, 83, 9, 0.35)";
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Switch label & state
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "800 9px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(sw.id, sp.x, sp.y - 3);
+      ctx.fillStyle = col;
+      ctx.font = "bold 7px system-ui, sans-serif";
+      ctx.fillText(sw.open ? "OPEN" : "SHUT", sp.x, sp.y + 6);
+      ctx.restore();
+    }
+
     // Hover tile preview
     if (state.hoverTile && inBounds(state.hoverTile.c, state.hoverTile.r)) {
       const { c, r } = state.hoverTile;
@@ -1421,6 +1500,26 @@
     if (e.button === 2) return; // handled by contextmenu
     canvas.setPointerCapture(e.pointerId);
     const pt = getCanvasCoords(e);
+
+    // Clicking an environmental switch toggles its linked gates immediately
+    for (const sw of state.switches) {
+      const sp = tileCenter(sw.c, sw.r);
+      if (Math.hypot(pt.x - sp.x, pt.y - sp.y) <= 19) {
+        sw.open = !sw.open;
+        for (const g of sw.gates) {
+          if (inBounds(g.c, g.r)) {
+            state.grid[g.r][g.c] = sw.open ? TILE_EMPTY : TILE_BARRIER;
+            const gp = tileCenter(g.c, g.r);
+            spawnBurst(gp.x, gp.y, sw.open ? "#22c55e" : "#f59e0b", 7);
+          }
+        }
+        recomputeDistanceField();
+        spawnBurst(sp.x, sp.y, sw.open ? "#22c55e" : "#f59e0b", 8);
+        addPopup(sp.x, sp.y - 12, `${sw.label}: ${sw.open ? "OPEN" : "CLOSED"}`, sw.open ? "#4ade80" : "#fbbf24");
+        statusText.textContent = `${sw.label} switched ${sw.open ? "OPEN" : "CLOSED"} — routes updated.`;
+        return;
+      }
+    }
 
     // Clicking on a civilian selects them (Shift/Ctrl/Meta toggles multi-select)
     const clickedCiv = findCivilianAt(pt.x, pt.y);
