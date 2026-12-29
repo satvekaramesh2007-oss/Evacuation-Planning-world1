@@ -179,7 +179,8 @@
     distField: [], // BFS distance to nearest exit
     dragging: false,
     lastDragPoint: null,
-    hoverTile: null
+    hoverTile: null,
+    selectedCivilianId: null
   };
 
   let lastFrame = 0;
@@ -270,12 +271,14 @@
           panic: 0,
           status: "waiting", // waiting | moving | evacuated
           evacuated: false,
-          bob: Math.random() * Math.PI * 2
+          bob: Math.random() * Math.PI * 2,
+          path: [] // custom clicked destination waypoints [{x, y}]
         });
       }
     }
 
     state.totalCivilians = state.civilians.length;
+    state.selectedCivilianId = null;
     levelSelect.value = String(idx);
     briefingText.textContent = lvl.briefing;
     overlay.hidden = true;
@@ -576,27 +579,41 @@
         continue;
       }
 
-      // Compute steering vector from distance field
+      // Compute steering vector: follow custom clicked route first, else distance field
       let gx = 0;
       let gy = 0;
-      let bestDist = state.distField[r][c];
-      let targetTile = null;
-
-      for (const [dc, dr] of dirs) {
-        const nc = c + dc;
-        const nr = r + dr;
-        if (!inBounds(nc, nr) || isSolid(nc, nr)) continue;
-        if (state.distField[nr][nc] < bestDist) {
-          bestDist = state.distField[nr][nc];
-          targetTile = { c: nc, r: nr };
+      const hasCustomPath = civ.path && civ.path.length > 0;
+      if (hasCustomPath) {
+        const wp = civ.path[0];
+        const dw = Math.hypot(wp.x - civ.x, wp.y - civ.y);
+        if (dw < 12) {
+          civ.path.shift();
+        } else {
+          gx = ((wp.x - civ.x) / dw) * 1.8;
+          gy = ((wp.y - civ.y) / dw) * 1.8;
         }
       }
 
-      if (targetTile) {
-        const tp = tileCenter(targetTile.c, targetTile.r);
-        const d = Math.hypot(tp.x - civ.x, tp.y - civ.y) || 1;
-        gx = (tp.x - civ.x) / d;
-        gy = (tp.y - civ.y) / d;
+      if (!hasCustomPath || civ.path.length === 0) {
+        let bestDist = state.distField[r][c];
+        let targetTile = null;
+
+        for (const [dc, dr] of dirs) {
+          const nc = c + dc;
+          const nr = r + dr;
+          if (!inBounds(nc, nr) || isSolid(nc, nr)) continue;
+          if (state.distField[nr][nc] < bestDist) {
+            bestDist = state.distField[nr][nc];
+            targetTile = { c: nc, r: nr };
+          }
+        }
+
+        if (targetTile) {
+          const tp = tileCenter(targetTile.c, targetTile.r);
+          const d = Math.hypot(tp.x - civ.x, tp.y - civ.y) || 1;
+          gx = (tp.x - civ.x) / d;
+          gy = (tp.y - civ.y) / d;
+        }
       }
 
       // Influence from nearby guide beacons
@@ -980,15 +997,66 @@
       ctx.fill();
     }
 
+    // Draw planned evacuation paths for all civilians (selected path highlighted)
+    for (const civ of state.civilians) {
+      if (civ.evacuated || !civ.path || civ.path.length === 0) continue;
+      const isSelected = civ.id === state.selectedCivilianId;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(civ.x, civ.y);
+      for (const wp of civ.path) {
+        ctx.lineTo(wp.x, wp.y);
+      }
+      ctx.strokeStyle = isSelected ? "#38bdf8" : "rgba(56, 189, 248, 0.35)";
+      ctx.lineWidth = isSelected ? 3 : 1.5;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = -state.elapsed * 24;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Waypoint markers
+      civ.path.forEach((wp, idx) => {
+        ctx.fillStyle = isSelected ? "#0ea5e9" : "rgba(56, 189, 248, 0.5)";
+        ctx.beginPath();
+        ctx.arc(wp.x, wp.y, isSelected ? 8 : 4, 0, Math.PI * 2);
+        ctx.fill();
+        if (isSelected) {
+          ctx.strokeStyle = "#e0f2fe";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = "#061325";
+          ctx.font = "bold 9px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(idx + 1), wp.x, wp.y);
+        }
+      });
+      ctx.restore();
+    }
+
     // Animated Civilian Sprites (waiting | moving | evacuated)
     for (const civ of state.civilians) {
       ctx.save();
+      const isSelected = civ.id === state.selectedCivilianId;
       const isEvac = civ.evacuated || civ.status === "evacuated";
       const isMoving = !isEvac && civ.status === "moving";
       const bob = isMoving ? Math.sin(civ.bob) * 1.6 : Math.sin(civ.bob) * 0.6;
       const breathe = isEvac ? 1 + Math.sin(civ.bob) * 0.06 : 1;
 
       ctx.translate(civ.x, civ.y + bob);
+
+      // Selection highlight ring
+      if (isSelected && !isEvac) {
+        const sRing = 12.5 + Math.sin(state.elapsed * 6) * 1.8;
+        ctx.fillStyle = "rgba(56, 189, 248, 0.2)";
+        ctx.beginPath();
+        ctx.arc(0, 0, sRing, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
 
       // Ground shadow
       ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
@@ -1124,13 +1192,63 @@
     };
   }
 
+  // Helper to find a civilian under the cursor
+  function findCivilianAt(x, y) {
+    let best = null;
+    let bestDist = 16;
+    for (const civ of state.civilians) {
+      if (civ.evacuated) continue;
+      const d = Math.hypot(civ.x - x, civ.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = civ;
+      }
+    }
+    return best;
+  }
+
   // Event listeners
   canvas.addEventListener("pointerdown", (e) => {
+    if (e.button === 2) return; // handled by contextmenu
     canvas.setPointerCapture(e.pointerId);
     const pt = getCanvasCoords(e);
+
+    // Clicking on a civilian selects them
+    const clickedCiv = findCivilianAt(pt.x, pt.y);
+    if (clickedCiv && state.tool === "beacon") {
+      state.selectedCivilianId = clickedCiv.id;
+      statusText.textContent = `Civilian #${clickedCiv.id} selected — click map destinations to plot a route (right-click to clear, Esc to deselect).`;
+      spawnBurst(clickedCiv.x, clickedCiv.y, "#38bdf8", 6);
+      return;
+    }
+
+    // If a civilian is selected and Guide tool is active, click adds a route destination waypoint
+    if (state.selectedCivilianId !== null && state.tool === "beacon") {
+      const sel = state.civilians.find((c) => c.id === state.selectedCivilianId && !c.evacuated);
+      const { c, r } = worldToTile(pt.x, pt.y);
+      if (sel && inBounds(c, r) && !isSolid(c, r)) {
+        const dest = tileCenter(c, r);
+        sel.path.push({ x: dest.x, y: dest.y });
+        spawnBurst(dest.x, dest.y, "#38bdf8", 5);
+        addPopup(dest.x, dest.y - 8, `WP ${sel.path.length}`, "#7dd3fc");
+        return;
+      }
+    }
+
     state.dragging = true;
     state.lastDragPoint = null;
     applyToolAt(pt.x, pt.y, false);
+  });
+
+  canvas.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (state.selectedCivilianId !== null) {
+      const sel = state.civilians.find((c) => c.id === state.selectedCivilianId);
+      if (sel) {
+        sel.path = [];
+        statusText.textContent = `Cleared route for Civilian #${sel.id}.`;
+      }
+    }
   });
 
   canvas.addEventListener("pointermove", (e) => {
@@ -1187,7 +1305,7 @@
   btnOverlaySecondary.addEventListener("click", () => loadLevel(state.levelIndex));
 
   window.addEventListener("keydown", (e) => {
-    if (e.code === "Space") {
+    if (e.code === "Space" || e.key.toLowerCase() === "p") {
       e.preventDefault();
       if (state.mode === "ready" || state.mode === "paused") {
         state.mode = "running";
@@ -1195,6 +1313,9 @@
         state.mode = "paused";
       }
       updateUI();
+    } else if (e.key === "Escape") {
+      state.selectedCivilianId = null;
+      statusText.textContent = "Selection cleared. Click any civilian to plan their route.";
     } else if (e.key === "1") setTool("beacon");
     else if (e.key === "2") setTool("barrier");
     else if (e.key === "3") setTool("extinguisher");
