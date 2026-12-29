@@ -39,6 +39,8 @@
     {
       name: "1. Office Wing",
       timeLimit: 90,
+      lives: 3,
+      requiredEvac: 4,
       barriers: 4,
       extinguishers: 3,
       budget: 100,
@@ -173,6 +175,7 @@
   const hudBarrier = document.getElementById("hudBarrier");
   const hudSpray = document.getElementById("hudSpray");
   const hudBudget = document.getElementById("hudBudget");
+  const hudLives = document.getElementById("hudLives");
   const evacProgress = document.getElementById("evacProgress");
   const toolHint = document.getElementById("toolHint");
   const briefingText = document.getElementById("briefingText");
@@ -200,6 +203,8 @@
     score: 0,
     evacuated: 0,
     lost: 0,
+    lives: 3,
+    requiredEvac: 4,
     totalCivilians: 0,
     barriersLeft: 4,
     extinguishersLeft: 3,
@@ -259,6 +264,8 @@
     state.score = 0;
     state.evacuated = 0;
     state.lost = 0;
+    state.lives = lvl.lives ?? 3;
+    state.requiredEvac = lvl.requiredEvac ?? 0;
     state.barriersLeft = lvl.barriers;
     state.extinguishersLeft = lvl.extinguishers;
     state.budget = lvl.budget;
@@ -435,6 +442,7 @@
     if (hudBarrier) hudBarrier.textContent = String(state.barriersLeft);
     if (hudSpray) hudSpray.textContent = String(state.extinguishersLeft);
     if (hudBudget) hudBudget.textContent = String(state.budget);
+    if (hudLives) hudLives.textContent = String(state.lives);
     if (evacProgress) {
       const pct = state.totalCivilians > 0 ? Math.round((state.evacuated / state.totalCivilians) * 100) : 0;
       evacProgress.style.width = `${pct}%`;
@@ -862,16 +870,25 @@
 
       if (civ.hp <= 0) {
         state.lost++;
+        state.lives = Math.max(0, state.lives - 1);
         addPopup(civ.x, civ.y, "Lost!", "#f43f5e");
         spawnBurst(civ.x, civ.y, "#f43f5e", 10);
         state.civilians.splice(i, 1);
+        updateUI();
       }
     }
 
-    // Win / Lose checks (count only active non-evacuated civilians)
+    // Win / Lose checks
+    const req = state.requiredEvac > 0 ? state.requiredEvac : Math.ceil(state.totalCivilians * 0.7);
     const remainingActive = state.civilians.filter((civ) => !civ.evacuated).length;
-    if (remainingActive === 0) {
-      if (state.evacuated > state.lost) {
+
+    if (state.lives <= 0) {
+      endGame("lost");
+    } else if (state.evacuated >= req && (remainingActive === 0 || state.levelIndex === 0)) {
+      state.score += Math.max(0, Math.round(state.timeLeft * 5));
+      endGame("won");
+    } else if (remainingActive === 0) {
+      if (state.evacuated >= req) {
         state.score += Math.max(0, Math.round(state.timeLeft * 5));
         endGame("won");
       } else {
@@ -879,7 +896,7 @@
       }
     } else if (state.timeLeft <= 0) {
       state.timeLeft = 0;
-      endGame(state.evacuated >= Math.ceil(state.totalCivilians * 0.7) ? "won" : "lost");
+      endGame(state.evacuated >= req ? "won" : "lost");
     }
 
     updateUI();
@@ -891,9 +908,10 @@
     const isLast = state.levelIndex >= LEVELS.length - 1;
 
     if (result === "won") {
-      overlayTitle.textContent = "Evacuation Complete!";
+      overlayTitle.textContent =
+        state.levelIndex === 0 ? "Level 1 Victory!" : "Evacuation Complete!";
       overlayMessage.textContent = `You evacuated ${state.evacuated} of ${state.totalCivilians} civilians safely.`;
-      btnOverlayPrimary.textContent = isLast ? "Play Again" : "Next Level";
+      btnOverlayPrimary.textContent = isLast ? "Play Again" : "Continue";
     } else {
       overlayTitle.textContent = "Evacuation Failed";
       overlayMessage.textContent = `Only ${state.evacuated} of ${state.totalCivilians} civilians made it out in time.`;
