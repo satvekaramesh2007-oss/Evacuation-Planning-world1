@@ -201,7 +201,48 @@
   const overlayStats = document.getElementById("overlayStats");
   const btnOverlayPrimary = document.getElementById("btnOverlayPrimary");
   const btnOverlaySecondary = document.getElementById("btnOverlaySecondary");
+  const mainMenu = document.getElementById("mainMenu");
+  const btnMenuPlay = document.getElementById("btnMenuPlay");
+  const btnMenuHowTo = document.getElementById("btnMenuHowTo");
+  const btnMenuSound = document.getElementById("btnMenuSound");
+  const howToPlayModal = document.getElementById("howToPlayModal");
+  const btnCloseHowTo = document.getElementById("btnCloseHowTo");
+  const soundModal = document.getElementById("soundModal");
+  const btnCloseSound = document.getElementById("btnCloseSound");
+  const btnTestSound = document.getElementById("btnTestSound");
+  const chkSfxEnabled = document.getElementById("chkSfxEnabled");
+  const rngVolume = document.getElementById("rngVolume");
+  const volValue = document.getElementById("volValue");
+  const pauseMenu = document.getElementById("pauseMenu");
+  const btnPauseResume = document.getElementById("btnPauseResume");
+  const btnPauseRestart = document.getElementById("btnPauseRestart");
+  const btnPauseMainMenu = document.getElementById("btnPauseMainMenu");
   const toolButtons = Array.from(document.querySelectorAll(".tool-btn"));
+
+  // Simple Web Audio API sound effects helper
+  const audio = {
+    enabled: true,
+    volume: 0.6,
+    ctx: null,
+    play(freq = 520, duration = 0.08, type = "sine") {
+      if (!this.enabled || this.volume <= 0) return;
+      try {
+        if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.value = this.volume * 0.14;
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start();
+        gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + duration);
+        osc.stop(this.ctx.currentTime + duration);
+      } catch (_) {
+        // Ignore audio context errors on restricted browsers
+      }
+    }
+  };
 
   // Game state
   const state = {
@@ -1662,14 +1703,111 @@
   }
 
   btnStartPause.addEventListener("click", () => {
-    if (state.mode === "ready" || state.mode === "paused") {
+    audio.play(520, 0.07);
+    if (state.mode === "ready") {
       overlay.hidden = true;
       state.mode = "running";
     } else if (state.mode === "running") {
-      state.mode = "paused";
+      pauseGame();
+      return;
+    } else if (state.mode === "paused") {
+      resumeGame();
+      return;
     }
     updateUI();
   });
+
+  function pauseGame() {
+    if (state.mode !== "running") return;
+    state.mode = "paused";
+    if (pauseMenu) pauseMenu.hidden = false;
+    updateUI();
+  }
+
+  function resumeGame() {
+    if (state.mode !== "paused") return;
+    state.mode = "running";
+    if (pauseMenu) pauseMenu.hidden = true;
+    lastFrame = 0; // prevent dt jump after resume
+    updateUI();
+  }
+
+  function openMainMenu() {
+    state.mode = "paused";
+    if (pauseMenu) pauseMenu.hidden = true;
+    if (mainMenu) mainMenu.hidden = false;
+    updateUI();
+  }
+
+  // Main Menu buttons
+  if (btnMenuPlay) {
+    btnMenuPlay.addEventListener("click", () => {
+      audio.play(660, 0.1);
+      if (mainMenu) mainMenu.hidden = true;
+      loadLevel(state.levelIndex);
+    });
+  }
+  if (btnMenuHowTo) {
+    btnMenuHowTo.addEventListener("click", () => {
+      audio.play(480, 0.06);
+      if (howToPlayModal) howToPlayModal.hidden = false;
+    });
+  }
+  if (btnCloseHowTo) {
+    btnCloseHowTo.addEventListener("click", () => {
+      audio.play(440, 0.06);
+      if (howToPlayModal) howToPlayModal.hidden = true;
+    });
+  }
+  if (btnMenuSound) {
+    btnMenuSound.addEventListener("click", () => {
+      audio.play(480, 0.06);
+      if (soundModal) soundModal.hidden = false;
+    });
+  }
+  if (btnCloseSound) {
+    btnCloseSound.addEventListener("click", () => {
+      audio.play(440, 0.06);
+      if (soundModal) soundModal.hidden = true;
+    });
+  }
+  if (chkSfxEnabled) {
+    chkSfxEnabled.addEventListener("change", (e) => {
+      audio.enabled = e.target.checked;
+      if (audio.enabled) audio.play(580, 0.08);
+    });
+  }
+  if (rngVolume) {
+    rngVolume.addEventListener("input", (e) => {
+      const pct = Number(e.target.value);
+      audio.volume = pct / 100;
+      if (volValue) volValue.textContent = `${pct}%`;
+    });
+  }
+  if (btnTestSound) {
+    btnTestSound.addEventListener("click", () => audio.play(720, 0.12, "triangle"));
+  }
+
+  // Pause Menu buttons
+  if (btnPauseResume) {
+    btnPauseResume.addEventListener("click", () => {
+      audio.play(600, 0.07);
+      resumeGame();
+    });
+  }
+  if (btnPauseRestart) {
+    btnPauseRestart.addEventListener("click", () => {
+      audio.play(420, 0.08);
+      if (pauseMenu) pauseMenu.hidden = true;
+      loadLevel(state.levelIndex);
+    });
+  }
+  if (btnPauseMainMenu) {
+    btnPauseMainMenu.addEventListener("click", () => {
+      audio.play(380, 0.08);
+      openMainMenu();
+    });
+  }
 
   btnReset.addEventListener("click", () => loadLevel(state.levelIndex));
 
@@ -1683,6 +1821,7 @@
   });
 
   btnOverlayPrimary.addEventListener("click", () => {
+    audio.play(640, 0.09);
     if (state.mode === "ready") {
       overlay.hidden = true;
       state.mode = "running";
@@ -1698,14 +1837,18 @@
   btnOverlaySecondary.addEventListener("click", () => loadLevel(state.levelIndex));
 
   window.addEventListener("keydown", (e) => {
+    if (mainMenu && !mainMenu.hidden) return;
     if (e.code === "Space" || e.key.toLowerCase() === "p") {
       e.preventDefault();
-      if (state.mode === "ready" || state.mode === "paused") {
+      if (state.mode === "ready") {
+        overlay.hidden = true;
         state.mode = "running";
+        updateUI();
+      } else if (state.mode === "paused") {
+        resumeGame();
       } else if (state.mode === "running") {
-        state.mode = "paused";
+        pauseGame();
       }
-      updateUI();
     } else if (e.key === "Escape") {
       state.selectedIds.clear();
       updateSelectionUI();
@@ -1714,7 +1857,10 @@
     else if (e.key === "2") setTool("barrier");
     else if (e.key === "3") setTool("extinguisher");
     else if (e.key === "4") setTool("erase");
-    else if (e.key.toLowerCase() === "r") loadLevel(state.levelIndex);
+    else if (e.key.toLowerCase() === "r") {
+      if (pauseMenu) pauseMenu.hidden = true;
+      loadLevel(state.levelIndex);
+    }
   });
 
   // Boot

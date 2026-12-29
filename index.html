@@ -9,6 +9,82 @@
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
 
+  <!-- Full-Screen Main Menu -->
+  <div class="menu-screen" id="mainMenu" role="dialog" aria-modal="true" aria-labelledby="mainMenuTitle">
+    <div class="menu-card">
+      <div class="menu-emblem" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L3 7v6c0 5.5 3.8 8.7 9 9 5.2-.3 9-3.5 9-9V7l-9-5z" />
+          <path d="M12 8v8" />
+          <path d="M8 12h8" />
+        </svg>
+      </div>
+      <div class="brand-eyebrow">EMERGENCY OPERATIONS CENTER</div>
+      <h1 id="mainMenuTitle" class="menu-title">METRO EVAC</h1>
+      <p class="menu-subtitle">Plan evacuation routes, manage limited resources, toggle city gates, and guide every civilian to safety.</p>
+      <div class="menu-actions">
+        <button class="btn primary lg" id="btnMenuPlay">Play</button>
+        <button class="btn lg" id="btnMenuHowTo">How to Play</button>
+        <button class="btn lg" id="btnMenuSound">Sound Settings</button>
+      </div>
+      <div class="menu-footer">3 Sectors · Strategy Evacuation Simulator</div>
+    </div>
+  </div>
+
+  <!-- How to Play Modal -->
+  <div class="modal-backdrop" id="howToPlayModal" hidden role="dialog" aria-modal="true" aria-labelledby="howToTitle">
+    <div class="overlay-card modal-wide">
+      <div class="overlay-badge">FIELD MANUAL</div>
+      <h2 id="howToTitle">How to Play</h2>
+      <ul class="howto-list">
+        <li><strong>Select Civilians:</strong> Click a civilian sprite (or <kbd>Shift</kbd>+Click for multi-select) with the Guide tool.</li>
+        <li><strong>Plot Routes:</strong> Click open roads or green <strong>SAFE</strong> zones to assign waypoints. Valid paths show <span class="txt-safe">green</span>; blocked paths show <span class="txt-danger">red</span>.</li>
+        <li><strong>Tools &amp; Budget:</strong> Press <kbd>1</kbd>-<kbd>4</kbd> for Guide, Barrier ($15), Spray ($20), and Erase.</li>
+        <li><strong>Gate Switches:</strong> On Level 2, click circular switches (<strong>A</strong>, <strong>B</strong>, <strong>C</strong>) to open or close gates.</li>
+        <li><strong>Controls:</strong> Press <kbd>Space</kbd> or <kbd>P</kbd> to pause, <kbd>R</kbd> to restart, and right-click to clear selected routes.</li>
+      </ul>
+      <div class="overlay-actions">
+        <button class="btn primary" id="btnCloseHowTo">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sound Settings Modal -->
+  <div class="modal-backdrop" id="soundModal" hidden role="dialog" aria-modal="true" aria-labelledby="soundTitle">
+    <div class="overlay-card">
+      <div class="overlay-badge">AUDIO</div>
+      <h2 id="soundTitle">Sound Settings</h2>
+      <div class="settings-list">
+        <label class="setting-row">
+          <span>Sound Effects</span>
+          <input type="checkbox" id="chkSfxEnabled" checked />
+        </label>
+        <label class="setting-row column">
+          <span>Master Volume (<strong id="volValue">60%</strong>)</span>
+          <input type="range" id="rngVolume" min="0" max="100" value="60" />
+        </label>
+      </div>
+      <div class="overlay-actions">
+        <button class="btn" id="btnTestSound">Test Sound</button>
+        <button class="btn primary" id="btnCloseSound">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Menu Modal -->
+  <div class="modal-backdrop" id="pauseMenu" hidden role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="overlay-card">
+      <div class="overlay-badge">PAUSED</div>
+      <h2 id="pauseTitle">Game Paused</h2>
+      <p>Simulation and timer are stopped while paused.</p>
+      <div class="menu-actions">
+        <button class="btn primary lg" id="btnPauseResume">Resume</button>
+        <button class="btn lg" id="btnPauseRestart">Restart</button>
+        <button class="btn lg" id="btnPauseMainMenu">Main Menu</button>
+      </div>
+    </div>
+  </div>
+
   <div class="app">
     <!-- Top Command Bar -->
     <header class="topbar">
