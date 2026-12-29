@@ -31,6 +31,9 @@
     erase: "<strong>Erase:</strong> Remove your placed guide beacons or barriers."
   };
 
+  const BARRIER_COST = 15;
+  const SPRAY_COST = 20;
+
   // Floorplan definitions
   const LEVELS = [
     {
@@ -38,6 +41,7 @@
       timeLimit: 70,
       barriers: 4,
       extinguishers: 3,
+      budget: 100,
       fireSpreadInterval: 4.8,
       briefing: "Two exits are open on the east and south walls. Steer office staff away from the pantry fire.",
       map: [
@@ -71,6 +75,7 @@
       timeLimit: 80,
       barriers: 5,
       extinguishers: 4,
+      budget: 60,
       fireSpreadInterval: 4.2,
       briefing: "A fire has broken out in the central atrium. Use barriers to split the hazard and keep both wings moving.",
       map: [
@@ -105,6 +110,7 @@
       timeLimit: 90,
       barriers: 6,
       extinguishers: 5,
+      budget: 80,
       fireSpreadInterval: 3.6,
       briefing: "Dual chemical fires are spreading rapidly through the lab corridors. Extinguish bottlenecks and guide teams fast.",
       map: [
@@ -150,6 +156,7 @@
   const countExtinguisher = document.getElementById("countExtinguisher");
   const hudBarrier = document.getElementById("hudBarrier");
   const hudSpray = document.getElementById("hudSpray");
+  const hudBudget = document.getElementById("hudBudget");
   const evacProgress = document.getElementById("evacProgress");
   const toolHint = document.getElementById("toolHint");
   const briefingText = document.getElementById("briefingText");
@@ -180,6 +187,7 @@
     totalCivilians: 0,
     barriersLeft: 4,
     extinguishersLeft: 3,
+    budget: 100,
     fireTimer: 0,
     elapsed: 0,
     grid: [],
@@ -236,6 +244,7 @@
     state.lost = 0;
     state.barriersLeft = lvl.barriers;
     state.extinguishersLeft = lvl.extinguishers;
+    state.budget = lvl.budget;
     state.fireTimer = 0;
     state.elapsed = 0;
     state.beacons = [];
@@ -388,6 +397,7 @@
     countExtinguisher.textContent = String(state.extinguishersLeft);
     if (hudBarrier) hudBarrier.textContent = String(state.barriersLeft);
     if (hudSpray) hudSpray.textContent = String(state.extinguishersLeft);
+    if (hudBudget) hudBudget.textContent = String(state.budget);
     if (evacProgress) {
       const pct = state.totalCivilians > 0 ? Math.round((state.evacuated / state.totalCivilians) * 100) : 0;
       evacProgress.style.width = `${pct}%`;
@@ -504,16 +514,25 @@
       }
       spawnBurst(x, y, "#38bdf8", 5);
     } else if (state.tool === "barrier" && !isDrag) {
-      if (state.grid[r][c] === TILE_EMPTY && !state.fires.has(key(c, r)) && state.barriersLeft > 0) {
+      if (state.grid[r][c] === TILE_EMPTY && !state.fires.has(key(c, r))) {
+        if (state.barriersLeft <= 0 || state.budget < BARRIER_COST) {
+          addPopup(x, y - 6, state.budget < BARRIER_COST ? `NEED $${BARRIER_COST}` : "NO BARRIERS", "#f43f5e");
+          return;
+        }
         state.grid[r][c] = TILE_BARRIER;
         state.barriersLeft--;
+        state.budget -= BARRIER_COST;
         recomputeDistanceField();
         const p = tileCenter(c, r);
         spawnBurst(p.x, p.y, "#f59e0b", 8);
+        addPopup(p.x, p.y - 8, `-$${BARRIER_COST}`, "#fbbf24");
         updateUI();
       }
     } else if (state.tool === "extinguisher" && !isDrag) {
-      if (state.extinguishersLeft <= 0) return;
+      if (state.extinguishersLeft <= 0 || state.budget < SPRAY_COST) {
+        addPopup(x, y - 6, state.budget < SPRAY_COST ? `NEED $${SPRAY_COST}` : "NO SPRAY", "#f43f5e");
+        return;
+      }
       let removed = 0;
       const radius = TILE * 1.65;
       for (const [k, f] of Array.from(state.fires.entries())) {
@@ -525,6 +544,7 @@
         }
       }
       state.extinguishersLeft--;
+      state.budget -= SPRAY_COST;
       if (removed > 0) {
         state.score += removed * 35;
         addPopup(x, y, `-${removed} fire`, "#7dd3fc");
