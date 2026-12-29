@@ -12,6 +12,8 @@
   const TILE_WALL = 1;
   const TILE_EXIT = 2;
   const TILE_BARRIER = 3;
+  const TILE_DAMAGED = 4;
+  const TILE_RESTRICTED = 5;
 
   const ROUTE_COLORS = [
     "#38bdf8", // cyan
@@ -43,13 +45,13 @@
         "#......#.......#.......#",
         "#......#.......#.......E",
         "#..##..#..###..#..##...E",
-        "#......#.......#.......#",
+        "#......#...X...#.......#",
         "#..#####..###..#####...#",
-        "#..............#.......#",
+        "#..............#..R....#",
         "#..###...###...#..###..#",
         "#..#.....#.#...........#",
         "#..#..####.#####..###..#",
-        "#......................#",
+        "#......X...............#",
         "#..#####...###...#####.#",
         "#..........#...........#",
         "#..........#...........#",
@@ -78,11 +80,11 @@
         "#..#..#..#....#..#..#..#",
         "#..#.....#....#.....#..#",
         "#..####..##..##..####..#",
-        "#......................#",
+        "#.......X......R.......#",
         "#..###...######...###..#",
         "#..#................#..#",
         "#..#..####....####..#..#",
-        "#..#..#..........#..#..#",
+        "#..#..#...R..X...#..#..#",
         "#.....#..######..#.....#",
         "#..####..........####..#",
         "#......................#",
@@ -113,13 +115,13 @@
         "#..#####..#..#..#####..#",
         "#......................#",
         "###..#####.##.#####..###",
-        "#....#............#....#",
+        "#....#...X....R...#....#",
         "#.##.#..###..###..#.##.#",
         "#....#..#......#..#....#",
         "#..###..#..##..#..###..#",
         "#......................#",
         "#..#####..####..#####..#",
-        "#......................#",
+        "#.........R..X.........#",
         "#########EE##EE#########"
       ],
       fires: [{ c: 11, r: 5 }, { c: 4, r: 11 }, { c: 19, r: 11 }],
@@ -216,7 +218,12 @@
   function isSolid(c, r) {
     if (!inBounds(c, r)) return true;
     const t = state.grid[r][c];
-    return t === TILE_WALL || t === TILE_BARRIER;
+    return (
+      t === TILE_WALL ||
+      t === TILE_BARRIER ||
+      t === TILE_DAMAGED ||
+      t === TILE_RESTRICTED
+    );
   }
 
   function loadLevel(idx) {
@@ -250,6 +257,10 @@
         } else if (ch === "E") {
           row.push(TILE_EXIT);
           state.exits.push({ c, r, count: 0, capacity: 8 });
+        } else if (ch === "X") {
+          row.push(TILE_DAMAGED);
+        } else if (ch === "R") {
+          row.push(TILE_RESTRICTED);
         } else {
           row.push(TILE_EMPTY);
         }
@@ -978,6 +989,61 @@
           ctx.strokeStyle = "#fbbf24";
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 3, y + 3, TILE - 6, TILE - 6);
+        } else if (t === TILE_DAMAGED) {
+          // Damaged Pathway / Rubble
+          ctx.fillStyle = "#292524";
+          ctx.fillRect(x, y, TILE, TILE);
+          ctx.strokeStyle = "#78716c";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+
+          // Cracks
+          ctx.strokeStyle = "#a8a29e";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(x + 7, y + 8);
+          ctx.lineTo(x + 17, y + 18);
+          ctx.lineTo(x + 14, y + 27);
+          ctx.lineTo(x + 28, y + 32);
+          ctx.moveTo(x + 17, y + 18);
+          ctx.lineTo(x + 31, y + 12);
+          ctx.stroke();
+
+          // Rubble stones
+          ctx.fillStyle = "#57534e";
+          ctx.fillRect(x + 8, y + 26, 6, 5);
+          ctx.fillRect(x + 24, y + 22, 7, 5);
+          ctx.fillRect(x + 20, y + 8, 5, 5);
+        } else if (t === TILE_RESTRICTED) {
+          // Restricted Area (crimson diagonal stripes)
+          ctx.fillStyle = "#3b0a17";
+          ctx.fillRect(x + 1, y + 1, TILE - 2, TILE - 2);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x + 2, y + 2, TILE - 4, TILE - 4);
+          ctx.clip();
+          ctx.fillStyle = "rgba(244, 63, 94, 0.55)";
+          for (let i = -TILE; i < TILE * 2; i += 12) {
+            ctx.beginPath();
+            ctx.moveTo(x + i, y + TILE);
+            ctx.lineTo(x + i + 5, y + TILE);
+            ctx.lineTo(x + i + 17, y);
+            ctx.lineTo(x + i + 12, y);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          ctx.strokeStyle = "#f43f5e";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+
+          ctx.fillStyle = "#ffe4e6";
+          ctx.font = "800 8px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("LOCK", x + TILE / 2, y + TILE / 2);
         }
       }
     }
@@ -1338,6 +1404,12 @@
     // If civilians are selected and Guide tool is active, click adds a route waypoint for all selected
     if (state.selectedIds.size > 0 && state.tool === "beacon") {
       const { c, r } = worldToTile(pt.x, pt.y);
+      if (inBounds(c, r) && isSolid(c, r)) {
+        const dest = tileCenter(c, r);
+        addPopup(dest.x, dest.y - 6, "BLOCKED", "#f43f5e");
+        spawnBurst(dest.x, dest.y, "#f43f5e", 5);
+        return;
+      }
       if (inBounds(c, r) && !isSolid(c, r)) {
         const dest = tileCenter(c, r);
         let maxWp = 0;
