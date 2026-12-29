@@ -72,12 +72,14 @@
     },
     {
       name: "2. Atrium Hall",
-      timeLimit: 80,
-      barriers: 5,
-      extinguishers: 4,
-      budget: 60,
-      fireSpreadInterval: 4.2,
-      briefing: "A fire has broken out in the central atrium. Use barriers to split the hazard and keep both wings moving.",
+      timeLimit: 75,
+      lives: 3,
+      requiredEvac: 18,
+      barriers: 3,
+      extinguishers: 2,
+      budget: 45,
+      fireSpreadInterval: 4.0,
+      briefing: "Stricter $45 budget! Toggle Gates A, B & C to open safe detours around blocked roads and fires.",
       map: [
         "######EE########EE######",
         "#......................#",
@@ -85,7 +87,7 @@
         "#..#..#..#....#..#..#..#",
         "#..#.....#....#.....#..#",
         "#..####..##..##..####..#",
-        "#.......X......R.......#",
+        "#..X....X......R....X..#",
         "#..###...######...###..#",
         "#..#................#..#",
         "#..#..####....####..#..#",
@@ -112,6 +114,14 @@
           open: true,
           label: "Gate B",
           gates: [{ c: 11, r: 13 }, { c: 12, r: 13 }]
+        },
+        {
+          id: "C",
+          c: 5,
+          r: 8,
+          open: false,
+          label: "Gate C",
+          gates: [{ c: 10, r: 9 }, { c: 13, r: 9 }]
         }
       ],
       spawns: [
