@@ -140,6 +140,7 @@
   const ctx = canvas.getContext("2d");
   const hudLevel = document.getElementById("hudLevel");
   const hudEvacuated = document.getElementById("hudEvacuated");
+  const hudRemaining = document.getElementById("hudRemaining");
   const hudLost = document.getElementById("hudLost");
   const hudTime = document.getElementById("hudTime");
   const hudScore = document.getElementById("hudScore");
@@ -339,6 +340,8 @@
   function updateUI() {
     hudLevel.textContent = `${state.levelIndex + 1} / ${LEVELS.length}`;
     hudEvacuated.textContent = `${state.evacuated} / ${state.totalCivilians}`;
+    const remaining = Math.max(0, state.totalCivilians - state.evacuated - state.lost);
+    if (hudRemaining) hudRemaining.textContent = String(remaining);
     hudLost.textContent = String(state.lost);
     hudScore.textContent = String(Math.round(state.score));
 
