@@ -311,6 +311,29 @@
     updateUI();
   }
 
+  // Check if a civilian's planned route is clear of solid obstacles and fires
+  function isPathValid(civ) {
+    if (!civ.path || civ.path.length === 0) return true;
+    let prevX = civ.x;
+    let prevY = civ.y;
+    for (const wp of civ.path) {
+      const dist = Math.hypot(wp.x - prevX, wp.y - prevY);
+      const steps = Math.max(1, Math.ceil(dist / 10));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const sx = prevX + (wp.x - prevX) * t;
+        const sy = prevY + (wp.y - prevY) * t;
+        const { c, r } = worldToTile(sx, sy);
+        if (isSolid(c, r) || state.fires.has(key(c, r))) {
+          return false;
+        }
+      }
+      prevX = wp.x;
+      prevY = wp.y;
+    }
+    return true;
+  }
+
   // BFS distance map from all exits, respecting walls/barriers and adding soft cost to fires
   function recomputeDistanceField() {
     const dist = Array.from({ length: ROWS }, () => Array(COLS).fill(Infinity));
@@ -1139,11 +1162,12 @@
       ctx.fill();
     }
 
-    // Draw planned evacuation paths for all civilians (coloured lines, selected highlighted)
+    // Draw planned evacuation paths for all civilians (green = valid, red = blocked/invalid)
     for (const civ of state.civilians) {
       if (civ.evacuated || !civ.path || civ.path.length === 0) continue;
       const isSelected = state.selectedIds.has(civ.id);
-      const color = civ.routeColor || "#38bdf8";
+      const valid = isPathValid(civ);
+      const color = valid ? "#22c55e" : "#f43f5e";
 
       ctx.save();
       ctx.beginPath();
@@ -1152,28 +1176,28 @@
         ctx.lineTo(wp.x, wp.y);
       }
 
-      // Soft outer glow for selected routes
-      if (isSelected) {
-        ctx.globalAlpha = 0.25;
+      // Soft outer glow for selected or blocked routes
+      if (isSelected || !valid) {
+        ctx.globalAlpha = 0.28;
         ctx.strokeStyle = color;
-        ctx.lineWidth = 7;
+        ctx.lineWidth = isSelected ? 7 : 5;
         ctx.stroke();
       }
 
-      ctx.globalAlpha = isSelected ? 1 : 0.55;
+      ctx.globalAlpha = isSelected || !valid ? 1 : 0.65;
       ctx.strokeStyle = color;
-      ctx.lineWidth = isSelected ? 3 : 2;
-      ctx.setLineDash([7, 5]);
-      ctx.lineDashOffset = -state.elapsed * 26;
+      ctx.lineWidth = isSelected ? 3.2 : 2.2;
+      ctx.setLineDash(valid ? [7, 5] : [4, 4]);
+      ctx.lineDashOffset = -state.elapsed * (valid ? 26 : 14);
       ctx.stroke();
       ctx.setLineDash([]);
 
       // Waypoint markers
       civ.path.forEach((wp, idx) => {
-        ctx.globalAlpha = isSelected ? 1 : 0.7;
+        ctx.globalAlpha = isSelected || !valid ? 1 : 0.78;
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(wp.x, wp.y, isSelected ? 8 : 4.5, 0, Math.PI * 2);
+        ctx.arc(wp.x, wp.y, isSelected ? 8 : 5, 0, Math.PI * 2);
         ctx.fill();
         if (isSelected) {
           ctx.strokeStyle = "#f8fafc";
@@ -1183,7 +1207,7 @@
           ctx.font = "bold 9px system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(String(idx + 1), wp.x, wp.y);
+          ctx.fillText(valid ? String(idx + 1) : "!", wp.x, wp.y);
         }
       });
       ctx.restore();
@@ -1416,7 +1440,12 @@
         for (const id of state.selectedIds) {
           const sel = state.civilians.find((civ) => civ.id === id && !civ.evacuated);
           if (sel) {
-            sel.path.push({ x: dest.x, y: dest.y });
+            // If their existing route is blocked, replace it with the new alternative destination
+            if (!isPathValid(sel)) {
+              sel.path = [{ x: dest.x, y: dest.y }];
+            } else {
+              sel.path.push({ x: dest.x, y: dest.y });
+            }
             if (sel.path.length > maxWp) maxWp = sel.path.length;
           }
         }
