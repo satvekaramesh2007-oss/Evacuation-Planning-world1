@@ -1,0 +1,985 @@
+(() => {
+  "use strict";
+
+  // Logical coordinate space (scaled cleanly to any responsive viewport)
+  const COLS = 24;
+  const ROWS = 15;
+  const TILE = 40;
+  const WORLD_W = COLS * TILE; // 960
+  const WORLD_H = ROWS * TILE; // 600
+
+  const TILE_EMPTY = 0;
+  const TILE_WALL = 1;
+  const TILE_EXIT = 2;
+  const TILE_BARRIER = 3;
+
+  const TOOL_HINTS = {
+    beacon: "<strong>Guide:</strong> Click or drag to place directional beacons that pull civilians along a safe route.",
+    barrier: "<strong>Barrier:</strong> Place temporary fire doors to slow spreading flames and redirect crowds.",
+    extinguisher: "<strong>Spray:</strong> Click near flames to extinguish fires inside a 1.6-tile radius.",
+    erase: "<strong>Erase:</strong> Remove your placed guide beacons or barriers."
+  };
+
+  // Floorplan definitions
+  const LEVELS = [
+    {
+      name: "1. Office Wing",
+      timeLimit: 70,
+      barriers: 4,
+      extinguishers: 3,
+      fireSpreadInterval: 4.8,
+      briefing: "Two exits are open on the east and south walls. Steer office staff away from the pantry fire.",
+      map: [
+        "########################",
+        "#......#.......#.......#",
+        "#......#.......#.......E",
+        "#..##..#..###..#..##...E",
+        "#......#.......#.......#",
+        "#..#####..###..#####...#",
+        "#..............#.......#",
+        "#..###...###...#..###..#",
+        "#..#.....#.#...........#",
+        "#..#..####.#####..###..#",
+        "#......................#",
+        "#..#####...###...#####.#",
+        "#..........#...........#",
+        "#..........#...........#",
+        "#########EE#############"
+      ],
+      fires: [{ c: 11, r: 2 }, { c: 12, r: 2 }],
+      spawns: [
+        { c: 2, r: 2, n: 4 },
+        { c: 2, r: 6, n: 3 },
+        { c: 5, r: 12, n: 4 },
+        { c: 17, r: 12, n: 3 },
+        { c: 19, r: 6, n: 3 }
+      ]
+    },
+    {
+      name: "2. Atrium Hall",
+      timeLimit: 80,
+      barriers: 5,
+      extinguishers: 4,
+      fireSpreadInterval: 4.2,
+      briefing: "A fire has broken out in the central atrium. Use barriers to split the hazard and keep both wings moving.",
+      map: [
+        "######EE########EE######",
+        "#......................#",
+        "#..####..######..####..#",
+        "#..#..#..#....#..#..#..#",
+        "#..#.....#....#.....#..#",
+        "#..####..##..##..####..#",
+        "#......................#",
+        "#..###...######...###..#",
+        "#..#................#..#",
+        "#..#..####....####..#..#",
+        "#..#..#..........#..#..#",
+        "#.....#..######..#.....#",
+        "#..####..........####..#",
+        "#......................#",
+        "###########EE###########"
+      ],
+      fires: [{ c: 11, r: 6 }, { c: 12, r: 6 }],
+      spawns: [
+        { c: 2, r: 12, n: 4 },
+        { c: 21, r: 12, n: 4 },
+        { c: 11, r: 10, n: 4 },
+        { c: 4, r: 6, n: 4 },
+        { c: 19, r: 6, n: 4 },
+        { c: 11, r: 3, n: 4 }
+      ]
+    },
+    {
+      name: "3. Research Lab",
+      timeLimit: 90,
+      barriers: 6,
+      extinguishers: 5,
+      fireSpreadInterval: 3.6,
+      briefing: "Dual chemical fires are spreading rapidly through the lab corridors. Extinguish bottlenecks and guide teams fast.",
+      map: [
+        "####EE############EE####",
+        "#......#........#......#",
+        "#..##..#..####..#..##..#",
+        "#......#..#..#..#......#",
+        "#..#####..#..#..#####..#",
+        "#......................#",
+        "###..#####.##.#####..###",
+        "#....#............#....#",
+        "#.##.#..###..###..#.##.#",
+        "#....#..#......#..#....#",
+        "#..###..#..##..#..###..#",
+        "#......................#",
+        "#..#####..####..#####..#",
+        "#......................#",
+        "#########EE##EE#########"
+      ],
+      fires: [{ c: 11, r: 5 }, { c: 4, r: 11 }, { c: 19, r: 11 }],
+      spawns: [
+        { c: 2, r: 2, n: 4 },
+        { c: 21, r: 2, n: 4 },
+        { c: 11, r: 2, n: 3 },
+        { c: 1, r: 8, n: 4 },
+        { c: 22, r: 8, n: 4 },
+        { c: 11, r: 9, n: 4 },
+        { c: 11, r: 13, n: 4 }
+      ]
+    }
+  ];
+
+  // DOM references
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+  const hudLevel = document.getElementById("hudLevel");
+  const hudEvacuated = document.getElementById("hudEvacuated");
+  const hudLost = document.getElementById("hudLost");
+  const hudTime = document.getElementById("hudTime");
+  const hudScore = document.getElementById("hudScore");
+  const countBarrier = document.getElementById("countBarrier");
+  const countExtinguisher = document.getElementById("countExtinguisher");
+  const toolHint = document.getElementById("toolHint");
+  const briefingText = document.getElementById("briefingText");
+  const statusText = document.getElementById("statusText");
+  const btnStartPause = document.getElementById("btnStartPause");
+  const btnReset = document.getElementById("btnReset");
+  const btnSpeed = document.getElementById("btnSpeed");
+  const levelSelect = document.getElementById("levelSelect");
+  const overlay = document.getElementById("overlay");
+  const overlayTitle = document.getElementById("overlayTitle");
+  const overlayMessage = document.getElementById("overlayMessage");
+  const overlayStats = document.getElementById("overlayStats");
+  const btnOverlayPrimary = document.getElementById("btnOverlayPrimary");
+  const btnOverlaySecondary = document.getElementById("btnOverlaySecondary");
+  const toolButtons = Array.from(document.querySelectorAll(".tool-btn"));
+
+  // Game state
+  const state = {
+    levelIndex: 0,
+    mode: "ready", // ready | running | paused | won | lost
+    speed: 1,
+    tool: "beacon",
+    timeLeft: 70,
+    score: 0,
+    evacuated: 0,
+    lost: 0,
+    totalCivilians: 0,
+    barriersLeft: 4,
+    extinguishersLeft: 3,
+    fireTimer: 0,
+    elapsed: 0,
+    grid: [],
+    exits: [],
+    fires: new Map(), // key "c,r" -> { c, r, hp, pulse }
+    beacons: [], // { x, y, dx, dy }
+    civilians: [],
+    particles: [],
+    popups: [],
+    distField: [], // BFS distance to nearest exit
+    dragging: false,
+    lastDragPoint: null,
+    hoverTile: null
+  };
+
+  let lastFrame = 0;
+
+  function key(c, r) {
+    return `${c},${r}`;
+  }
+
+  function inBounds(c, r) {
+    return c >= 0 && r >= 0 && c < COLS && r < ROWS;
+  }
+
+  function tileCenter(c, r) {
+    return { x: c * TILE + TILE / 2, y: r * TILE + TILE / 2 };
+  }
+
+  function worldToTile(x, y) {
+    return { c: Math.floor(x / TILE), r: Math.floor(y / TILE) };
+  }
+
+  function isSolid(c, r) {
+    if (!inBounds(c, r)) return true;
+    const t = state.grid[r][c];
+    return t === TILE_WALL || t === TILE_BARRIER;
+  }
+
+  function loadLevel(idx) {
+    state.levelIndex = idx;
+    const lvl = LEVELS[idx];
+    state.mode = "ready";
+    state.timeLeft = lvl.timeLimit;
+    state.score = 0;
+    state.evacuated = 0;
+    state.lost = 0;
+    state.barriersLeft = lvl.barriers;
+    state.extinguishersLeft = lvl.extinguishers;
+    state.fireTimer = 0;
+    state.elapsed = 0;
+    state.beacons = [];
+    state.particles = [];
+    state.popups = [];
+    state.fires = new Map();
+    state.exits = [];
+    state.grid = [];
+    state.civilians = [];
+
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      const line = lvl.map[r];
+      for (let c = 0; c < COLS; c++) {
+        const ch = line[c] || "#";
+        if (ch === "#") {
+          row.push(TILE_WALL);
+        } else if (ch === "E") {
+          row.push(TILE_EXIT);
+          state.exits.push({ c, r });
+        } else {
+          row.push(TILE_EMPTY);
+        }
+      }
+      state.grid.push(row);
+    }
+
+    for (const f of lvl.fires) {
+      state.fires.set(key(f.c, f.r), {
+        c: f.c,
+        r: f.r,
+        intensity: 1,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    let id = 1;
+    for (const sp of lvl.spawns) {
+      for (let i = 0; i < sp.n; i++) {
+        const angle = (Math.PI * 2 * i) / sp.n;
+        const radius = sp.n > 1 ? 8 : 0;
+        const center = tileCenter(sp.c, sp.r);
+        state.civilians.push({
+          id: id++,
+          x: center.x + Math.cos(angle) * radius,
+          y: center.y + Math.sin(angle) * radius,
+          vx: 0,
+          vy: 0,
+          speed: 50 + Math.random() * 14,
+          hp: 100,
+          panic: 0,
+          bob: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    state.totalCivilians = state.civilians.length;
+    levelSelect.value = String(idx);
+    briefingText.textContent = lvl.briefing;
+    overlay.hidden = true;
+    recomputeDistanceField();
+    updateUI();
+  }
+
+  // BFS distance map from all exits, respecting walls/barriers and adding soft cost to fires
+  function recomputeDistanceField() {
+    const dist = Array.from({ length: ROWS }, () => Array(COLS).fill(Infinity));
+    const queue = [];
+
+    for (const ex of state.exits) {
+      dist[ex.r][ex.c] = 0;
+      queue.push({ c: ex.c, r: ex.r });
+    }
+
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1]
+    ];
+
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      const base = dist[cur.r][cur.c];
+      for (const [dc, dr] of dirs) {
+        const nc = cur.c + dc;
+        const nr = cur.r + dr;
+        if (!inBounds(nc, nr) || isSolid(nc, nr)) continue;
+        const firePenalty = state.fires.has(key(nc, nr)) ? 14 : 1;
+        const nextDist = base + firePenalty;
+        if (nextDist < dist[nr][nc]) {
+          dist[nr][nc] = nextDist;
+          queue.push({ c: nc, r: nr });
+        }
+      }
+    }
+
+    state.distField = dist;
+  }
+
+  function updateUI() {
+    hudLevel.textContent = `${state.levelIndex + 1} / ${LEVELS.length}`;
+    hudEvacuated.textContent = `${state.evacuated} / ${state.totalCivilians}`;
+    hudLost.textContent = String(state.lost);
+    hudScore.textContent = String(Math.round(state.score));
+
+    const t = Math.max(0, Math.ceil(state.timeLeft));
+    const mm = String(Math.floor(t / 60)).padStart(2, "0");
+    const ss = String(t % 60).padStart(2, "0");
+    hudTime.textContent = `${mm}:${ss}`;
+
+    countBarrier.textContent = String(state.barriersLeft);
+    countExtinguisher.textContent = String(state.extinguishersLeft);
+
+    if (state.mode === "ready") {
+      btnStartPause.textContent = "Start Evacuation";
+      statusText.textContent = "Plan your route or click Start Evacuation. Space pauses/resumes.";
+    } else if (state.mode === "running") {
+      btnStartPause.textContent = "Pause";
+      statusText.textContent = "Evacuation active! Guide civilians and contain spreading flames.";
+    } else if (state.mode === "paused") {
+      btnStartPause.textContent = "Resume";
+      statusText.textContent = "Paused. Place guides, barriers, or spray charges before resuming.";
+    }
+
+    btnSpeed.textContent = `${state.speed}x Speed`;
+  }
+
+  function setTool(tool) {
+    state.tool = tool;
+    for (const btn of toolButtons) {
+      btn.classList.toggle("active", btn.dataset.tool === tool);
+    }
+    toolHint.innerHTML = TOOL_HINTS[tool] || "";
+  }
+
+  function addPopup(x, y, text, color) {
+    state.popups.push({ x, y, text, color, life: 1.0 });
+  }
+
+  function spawnBurst(x, y, color, count = 10) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 35 + Math.random() * 85;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: 0.45 + Math.random() * 0.35,
+        maxLife: 0.8,
+        r: 2 + Math.random() * 3.5,
+        color
+      });
+    }
+  }
+
+  function applyToolAt(x, y, isDrag = false) {
+    const { c, r } = worldToTile(x, y);
+    if (!inBounds(c, r)) return;
+
+    if (state.tool === "beacon") {
+      if (isSolid(c, r)) return;
+      if (state.lastDragPoint) {
+        const dx = x - state.lastDragPoint.x;
+        const dy = y - state.lastDragPoint.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 24 && isDrag) return;
+        const nx = len > 1 ? dx / len : 1;
+        const ny = len > 1 ? dy / len : 0;
+        if (state.beacons.length > 0 && isDrag) {
+          const prev = state.beacons[state.beacons.length - 1];
+          prev.dx = nx;
+          prev.dy = ny;
+        }
+        state.beacons.push({ x, y, dx: nx, dy: ny });
+        if (state.beacons.length > 24) state.beacons.shift();
+        state.lastDragPoint = { x, y };
+      } else {
+        // Point toward nearest exit by default
+        let dx = 1;
+        let dy = 0;
+        if (state.exits.length > 0) {
+          let best = Infinity;
+          for (const ex of state.exits) {
+            const p = tileCenter(ex.c, ex.r);
+            const d = Math.hypot(p.x - x, p.y - y);
+            if (d < best) {
+              best = d;
+              dx = (p.x - x) / (d || 1);
+              dy = (p.y - y) / (d || 1);
+            }
+          }
+        }
+        state.beacons.push({ x, y, dx, dy });
+        if (state.beacons.length > 24) state.beacons.shift();
+        state.lastDragPoint = { x, y };
+      }
+      spawnBurst(x, y, "#38bdf8", 5);
+    } else if (state.tool === "barrier" && !isDrag) {
+      if (state.grid[r][c] === TILE_EMPTY && !state.fires.has(key(c, r)) && state.barriersLeft > 0) {
+        state.grid[r][c] = TILE_BARRIER;
+        state.barriersLeft--;
+        recomputeDistanceField();
+        const p = tileCenter(c, r);
+        spawnBurst(p.x, p.y, "#f59e0b", 8);
+        updateUI();
+      }
+    } else if (state.tool === "extinguisher" && !isDrag) {
+      if (state.extinguishersLeft <= 0) return;
+      let removed = 0;
+      const radius = TILE * 1.65;
+      for (const [k, f] of Array.from(state.fires.entries())) {
+        const p = tileCenter(f.c, f.r);
+        if (Math.hypot(p.x - x, p.y - y) <= radius) {
+          state.fires.delete(k);
+          removed++;
+          spawnBurst(p.x, p.y, "#7dd3fc", 12);
+        }
+      }
+      state.extinguishersLeft--;
+      if (removed > 0) {
+        state.score += removed * 35;
+        addPopup(x, y, `-${removed} fire`, "#7dd3fc");
+        recomputeDistanceField();
+      } else {
+        spawnBurst(x, y, "#bae6fd", 8);
+      }
+      updateUI();
+    } else if (state.tool === "erase") {
+      // Remove nearest beacon
+      const idx = state.beacons.findIndex((b) => Math.hypot(b.x - x, b.y - y) < 22);
+      if (idx !== -1) {
+        state.beacons.splice(idx, 1);
+      }
+      if (state.grid[r][c] === TILE_BARRIER) {
+        state.grid[r][c] = TILE_EMPTY;
+        state.barriersLeft++;
+        recomputeDistanceField();
+        updateUI();
+      }
+    }
+  }
+
+  function spreadFire() {
+    if (state.fires.size === 0 || state.fires.size >= 42) return;
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1]
+    ];
+    const candidates = [];
+    for (const f of state.fires.values()) {
+      for (const [dc, dr] of dirs) {
+        const nc = f.c + dc;
+        const nr = f.r + dr;
+        if (!inBounds(nc, nr)) continue;
+        if (state.grid[nr][nc] === TILE_EMPTY && !state.fires.has(key(nc, nr))) {
+          candidates.push({ c: nc, r: nr });
+        }
+      }
+    }
+    if (candidates.length === 0) return;
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    state.fires.set(key(pick.c, pick.r), {
+      c: pick.c,
+      r: pick.r,
+      intensity: 1,
+      phase: Math.random() * Math.PI * 2
+    });
+    const p = tileCenter(pick.c, pick.r);
+    spawnBurst(p.x, p.y, "#f97316", 8);
+    recomputeDistanceField();
+  }
+
+  function updateSimulation(dt) {
+    state.elapsed += dt;
+
+    // Particles and popups always animate smoothly
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.94;
+      p.vy *= 0.94;
+      p.life -= dt;
+      if (p.life <= 0) state.particles.splice(i, 1);
+    }
+
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pop = state.popups[i];
+      pop.y -= 28 * dt;
+      pop.life -= dt;
+      if (pop.life <= 0) state.popups.splice(i, 1);
+    }
+
+    if (state.mode !== "running") return;
+
+    const scaledDt = dt * state.speed;
+    state.timeLeft -= scaledDt;
+
+    // Fire spread timer
+    state.fireTimer += scaledDt;
+    const lvl = LEVELS[state.levelIndex];
+    if (state.fireTimer >= lvl.fireSpreadInterval) {
+      state.fireTimer = 0;
+      spreadFire();
+    }
+
+    // Update civilians
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1]
+    ];
+
+    for (let i = state.civilians.length - 1; i >= 0; i--) {
+      const civ = state.civilians[i];
+      civ.bob += scaledDt * 8;
+
+      const { c, r } = worldToTile(civ.x, civ.y);
+      if (!inBounds(c, r)) continue;
+
+      // Reached exit?
+      if (state.grid[r][c] === TILE_EXIT) {
+        state.evacuated++;
+        state.score += 100 + Math.round(civ.hp * 0.5);
+        addPopup(civ.x, civ.y - 6, "+Safe", "#22c55e");
+        spawnBurst(civ.x, civ.y, "#22c55e", 10);
+        state.civilians.splice(i, 1);
+        continue;
+      }
+
+      // Compute steering vector from distance field
+      let gx = 0;
+      let gy = 0;
+      let bestDist = state.distField[r][c];
+      let targetTile = null;
+
+      for (const [dc, dr] of dirs) {
+        const nc = c + dc;
+        const nr = r + dr;
+        if (!inBounds(nc, nr) || isSolid(nc, nr)) continue;
+        if (state.distField[nr][nc] < bestDist) {
+          bestDist = state.distField[nr][nc];
+          targetTile = { c: nc, r: nr };
+        }
+      }
+
+      if (targetTile) {
+        const tp = tileCenter(targetTile.c, targetTile.r);
+        const d = Math.hypot(tp.x - civ.x, tp.y - civ.y) || 1;
+        gx = (tp.x - civ.x) / d;
+        gy = (tp.y - civ.y) / d;
+      }
+
+      // Influence from nearby guide beacons
+      let bx = 0;
+      let by = 0;
+      for (const b of state.beacons) {
+        const d = Math.hypot(b.x - civ.x, b.y - civ.y);
+        if (d < TILE * 2.8) {
+          const w = (1 - d / (TILE * 2.8)) * 1.45;
+          bx += b.dx * w;
+          by += b.dy * w;
+        }
+      }
+
+      // Repulsion from fire
+      let fx = 0;
+      let fy = 0;
+      let nearFire = false;
+      for (const f of state.fires.values()) {
+        const fp = tileCenter(f.c, f.r);
+        const d = Math.hypot(civ.x - fp.x, civ.y - fp.y);
+        if (d < TILE * 0.95) {
+          civ.hp -= scaledDt * 42;
+          nearFire = true;
+        }
+        if (d < TILE * 2.1 && d > 1) {
+          const push = (1 - d / (TILE * 2.1)) * 2.2;
+          fx += ((civ.x - fp.x) / d) * push;
+          fy += ((civ.y - fp.y) / d) * push;
+          nearFire = true;
+        }
+      }
+      civ.panic = Math.max(0, Math.min(1, civ.panic + (nearFire ? 2 : -1) * scaledDt));
+
+      // Gentle crowd separation
+      let sx = 0;
+      let sy = 0;
+      for (let j = 0; j < state.civilians.length; j++) {
+        if (i === j) continue;
+        const other = state.civilians[j];
+        const dx = civ.x - other.x;
+        const dy = civ.y - other.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0 && d < 18) {
+          const push = (18 - d) / 18;
+          sx += (dx / d) * push * 0.9;
+          sy += (dy / d) * push * 0.9;
+        }
+      }
+
+      let dirX = gx + bx + fx + sx;
+      let dirY = gy + by + fy + sy;
+      const len = Math.hypot(dirX, dirY);
+      if (len > 0.01) {
+        dirX /= len;
+        dirY /= len;
+      }
+
+      const speed = civ.speed * (1 + civ.panic * 0.25);
+      const nextX = civ.x + dirX * speed * scaledDt;
+      const nextY = civ.y + dirY * speed * scaledDt;
+
+      // Axis-separated wall collision
+      const radius = 6.5;
+      if (
+        !isSolid(Math.floor((nextX - radius) / TILE), Math.floor(civ.y / TILE)) &&
+        !isSolid(Math.floor((nextX + radius) / TILE), Math.floor(civ.y / TILE))
+      ) {
+        civ.x = nextX;
+      }
+      if (
+        !isSolid(Math.floor(civ.x / TILE), Math.floor((nextY - radius) / TILE)) &&
+        !isSolid(Math.floor(civ.x / TILE), Math.floor((nextY + radius) / TILE))
+      ) {
+        civ.y = nextY;
+      }
+
+      if (civ.hp <= 0) {
+        state.lost++;
+        addPopup(civ.x, civ.y, "Lost!", "#f43f5e");
+        spawnBurst(civ.x, civ.y, "#f43f5e", 10);
+        state.civilians.splice(i, 1);
+      }
+    }
+
+    // Win / Lose checks
+    if (state.civilians.length === 0) {
+      if (state.evacuated > state.lost) {
+        state.score += Math.max(0, Math.round(state.timeLeft * 5));
+        endGame("won");
+      } else {
+        endGame("lost");
+      }
+    } else if (state.timeLeft <= 0) {
+      state.timeLeft = 0;
+      endGame(state.evacuated >= Math.ceil(state.totalCivilians * 0.7) ? "won" : "lost");
+    }
+
+    updateUI();
+  }
+
+  function endGame(result) {
+    state.mode = result;
+    overlay.hidden = false;
+    const isLast = state.levelIndex >= LEVELS.length - 1;
+
+    if (result === "won") {
+      overlayTitle.textContent = "Evacuation Complete!";
+      overlayMessage.textContent = `You evacuated ${state.evacuated} of ${state.totalCivilians} civilians safely.`;
+      btnOverlayPrimary.textContent = isLast ? "Play Again" : "Next Level";
+    } else {
+      overlayTitle.textContent = "Evacuation Failed";
+      overlayMessage.textContent = `Only ${state.evacuated} of ${state.totalCivilians} civilians made it out in time.`;
+      btnOverlayPrimary.textContent = "Retry Level";
+    }
+
+    overlayStats.innerHTML = `
+      <div class="overlay-stat"><span class="k">Evacuated</span><span class="v">${state.evacuated}</span></div>
+      <div class="overlay-stat"><span class="k">Lost</span><span class="v">${state.lost}</span></div>
+      <div class="overlay-stat"><span class="k">Score</span><span class="v">${Math.round(state.score)}</span></div>
+    `;
+    updateUI();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, WORLD_W, WORLD_H);
+
+    // Blueprint floor background
+    ctx.fillStyle = "#0e192b";
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+    // Subtle grid
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.06)";
+    ctx.lineWidth = 1;
+    for (let c = 0; c <= COLS; c++) {
+      ctx.beginPath();
+      ctx.moveTo(c * TILE, 0);
+      ctx.lineTo(c * TILE, WORLD_H);
+      ctx.stroke();
+    }
+    for (let r = 0; r <= ROWS; r++) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * TILE);
+      ctx.lineTo(WORLD_W, r * TILE);
+      ctx.stroke();
+    }
+
+    // Tiles
+    const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 4.2);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = state.grid[r][c];
+        const x = c * TILE;
+        const y = r * TILE;
+
+        if (t === TILE_WALL) {
+          ctx.fillStyle = "#1f2e48";
+          ctx.fillRect(x, y, TILE, TILE);
+          ctx.strokeStyle = "#334b73";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
+        } else if (t === TILE_EXIT) {
+          ctx.fillStyle = `rgba(34, 197, 94, ${0.28 + pulse * 0.22})`;
+          ctx.fillRect(x, y, TILE, TILE);
+          ctx.strokeStyle = "#22c55e";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+
+          ctx.fillStyle = "#dcfce7";
+          ctx.font = "bold 10px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("EXIT", x + TILE / 2, y + TILE / 2);
+        } else if (t === TILE_BARRIER) {
+          ctx.fillStyle = "#92400e";
+          ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 3, y + 3, TILE - 6, TILE - 6);
+          ctx.beginPath();
+          ctx.moveTo(x + 8, y + 8);
+          ctx.lineTo(x + TILE - 8, y + TILE - 8);
+          ctx.moveTo(x + TILE - 8, y + 8);
+          ctx.lineTo(x + 8, y + TILE - 8);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Hover tile preview
+    if (state.hoverTile && inBounds(state.hoverTile.c, state.hoverTile.r)) {
+      const { c, r } = state.hoverTile;
+      const hx = c * TILE;
+      const hy = r * TILE;
+      if (state.tool === "extinguisher") {
+        const p = tileCenter(c, r);
+        ctx.save();
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.7)";
+        ctx.fillStyle = "rgba(125, 211, 252, 0.12)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, TILE * 1.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
+        ctx.fillRect(hx, hy, TILE, TILE);
+      }
+    }
+
+    // Guide beacons
+    for (const b of state.beacons) {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      const angle = Math.atan2(b.dy, b.dx);
+      ctx.rotate(angle);
+
+      ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-7, 0);
+      ctx.lineTo(7, 0);
+      ctx.lineTo(2, -5);
+      ctx.moveTo(7, 0);
+      ctx.lineTo(2, 5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Fires
+    for (const f of state.fires.values()) {
+      const p = tileCenter(f.c, f.r);
+      const flick = Math.sin(state.elapsed * 9 + f.phase) * 3;
+      const r = 13 + flick * 0.4;
+
+      const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, r + 9);
+      grad.addColorStop(0, "rgba(254, 240, 138, 0.95)");
+      grad.addColorStop(0.45, "rgba(249, 115, 22, 0.9)");
+      grad.addColorStop(1, "rgba(239, 68, 68, 0)");
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 1, 5 + flick * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Civilians
+    for (const civ of state.civilians) {
+      const bob = Math.sin(civ.bob) * 1.1;
+      ctx.save();
+      ctx.translate(civ.x, civ.y + bob);
+
+      // Shadow
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.beginPath();
+      ctx.arc(0, 3, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Body
+      ctx.fillStyle = civ.hp < 50 ? "#fda4af" : civ.panic > 0.35 ? "#fde047" : "#e2e8f0";
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // HP indicator when injured
+      if (civ.hp < 99) {
+        const w = 14;
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(-w / 2, -12, w, 3);
+        ctx.fillStyle = civ.hp > 50 ? "#22c55e" : "#f43f5e";
+        ctx.fillRect(-w / 2, -12, w * Math.max(0, civ.hp / 100), 3);
+      }
+
+      ctx.restore();
+    }
+
+    // Particles
+    for (const p of state.particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Floating popups
+    ctx.font = "bold 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    for (const pop of state.popups) {
+      ctx.globalAlpha = Math.max(0, pop.life);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function loop(ts) {
+    if (!lastFrame) lastFrame = ts;
+    const dt = Math.min(0.05, (ts - lastFrame) / 1000);
+    lastFrame = ts;
+
+    updateSimulation(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function getCanvasCoords(evt) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((evt.clientX - rect.left) / rect.width) * WORLD_W,
+      y: ((evt.clientY - rect.top) / rect.height) * WORLD_H
+    };
+  }
+
+  // Event listeners
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    const pt = getCanvasCoords(e);
+    state.dragging = true;
+    state.lastDragPoint = null;
+    applyToolAt(pt.x, pt.y, false);
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const pt = getCanvasCoords(e);
+    state.hoverTile = worldToTile(pt.x, pt.y);
+    if (state.dragging && (state.tool === "beacon" || state.tool === "erase")) {
+      applyToolAt(pt.x, pt.y, true);
+    }
+  });
+
+  canvas.addEventListener("pointerup", () => {
+    state.dragging = false;
+    state.lastDragPoint = null;
+  });
+
+  canvas.addEventListener("pointerleave", () => {
+    state.dragging = false;
+    state.hoverTile = null;
+  });
+
+  for (const btn of toolButtons) {
+    btn.addEventListener("click", () => setTool(btn.dataset.tool));
+  }
+
+  btnStartPause.addEventListener("click", () => {
+    if (state.mode === "ready" || state.mode === "paused") {
+      state.mode = "running";
+    } else if (state.mode === "running") {
+      state.mode = "paused";
+    }
+    updateUI();
+  });
+
+  btnReset.addEventListener("click", () => loadLevel(state.levelIndex));
+
+  btnSpeed.addEventListener("click", () => {
+    state.speed = state.speed === 1 ? 2 : 1;
+    updateUI();
+  });
+
+  levelSelect.addEventListener("change", (e) => {
+    loadLevel(Number(e.target.value));
+  });
+
+  btnOverlayPrimary.addEventListener("click", () => {
+    if (state.mode === "won") {
+      const next = (state.levelIndex + 1) % LEVELS.length;
+      loadLevel(next);
+    } else {
+      loadLevel(state.levelIndex);
+    }
+  });
+
+  btnOverlaySecondary.addEventListener("click", () => loadLevel(state.levelIndex));
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (state.mode === "ready" || state.mode === "paused") {
+        state.mode = "running";
+      } else if (state.mode === "running") {
+        state.mode = "paused";
+      }
+      updateUI();
+    } else if (e.key === "1") setTool("beacon");
+    else if (e.key === "2") setTool("barrier");
+    else if (e.key === "3") setTool("extinguisher");
+    else if (e.key === "4") setTool("erase");
+    else if (e.key.toLowerCase() === "r") loadLevel(state.levelIndex);
+  });
+
+  // Boot
+  loadLevel(0);
+  setTool("beacon");
+  requestAnimationFrame(loop);
+})();
