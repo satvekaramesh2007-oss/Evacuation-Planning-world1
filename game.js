@@ -369,7 +369,20 @@
     state.selectedIds.clear();
     levelSelect.value = String(idx);
     briefingText.textContent = lvl.briefing;
-    overlay.hidden = true;
+
+    // Show pre-level instructions overlay
+    const req = lvl.requiredEvac > 0 ? lvl.requiredEvac : Math.ceil(state.totalCivilians * 0.7);
+    overlay.hidden = false;
+    overlayTitle.textContent = lvl.name;
+    overlayMessage.textContent = lvl.briefing;
+    overlayStats.innerHTML = `
+      <div class="overlay-stat"><span class="k">Timer</span><span class="v">${lvl.timeLimit}s</span></div>
+      <div class="overlay-stat"><span class="k">Target</span><span class="v">${req} / ${state.totalCivilians}</span></div>
+      <div class="overlay-stat"><span class="k">Budget</span><span class="v">$${lvl.budget}</span></div>
+    `;
+    btnOverlayPrimary.textContent = idx === 0 ? "Start Level 1" : `Start Level ${idx + 1}`;
+    btnOverlaySecondary.style.display = "none";
+
     recomputeDistanceField();
     updateUI();
   }
@@ -915,11 +928,16 @@
   function endGame(result) {
     state.mode = result;
     overlay.hidden = false;
+    btnOverlaySecondary.style.display = "";
     const isLast = state.levelIndex >= LEVELS.length - 1;
 
     if (result === "won") {
       overlayTitle.textContent =
-        state.levelIndex === 0 ? "Level 1 Victory!" : "Evacuation Complete!";
+        state.levelIndex === 0
+          ? "Level 1 Victory!"
+          : state.levelIndex === 1
+            ? "Level 2 Complete — Victory!"
+            : "Mission Accomplished!";
       overlayMessage.textContent = `You evacuated ${state.evacuated} of ${state.totalCivilians} civilians safely.`;
       btnOverlayPrimary.textContent = isLast ? "Play Again" : "Continue";
     } else {
@@ -1645,6 +1663,7 @@
 
   btnStartPause.addEventListener("click", () => {
     if (state.mode === "ready" || state.mode === "paused") {
+      overlay.hidden = true;
       state.mode = "running";
     } else if (state.mode === "running") {
       state.mode = "paused";
@@ -1664,7 +1683,11 @@
   });
 
   btnOverlayPrimary.addEventListener("click", () => {
-    if (state.mode === "won") {
+    if (state.mode === "ready") {
+      overlay.hidden = true;
+      state.mode = "running";
+      updateUI();
+    } else if (state.mode === "won") {
       const next = (state.levelIndex + 1) % LEVELS.length;
       loadLevel(next);
     } else {
