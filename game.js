@@ -217,30 +217,83 @@
   const btnPauseResume = document.getElementById("btnPauseResume");
   const btnPauseRestart = document.getElementById("btnPauseRestart");
   const btnPauseMainMenu = document.getElementById("btnPauseMainMenu");
+  const btnMuteToggle = document.getElementById("btnMuteToggle");
   const toolButtons = Array.from(document.querySelectorAll(".tool-btn"));
 
-  // Simple Web Audio API sound effects helper
+  // Web Audio API sound effects & subtle ambient music helper
   const audio = {
     enabled: true,
     volume: 0.6,
     ctx: null,
-    play(freq = 520, duration = 0.08, type = "sine") {
+    musicTimer: null,
+    musicStep: 0,
+    ensureCtx() {
+      if (!this.ctx) {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    },
+    play(freq = 520, duration = 0.08, type = "sine", gainScale = 0.14) {
       if (!this.enabled || this.volume <= 0) return;
       try {
-        if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
+        const ctx = this.ensureCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
         osc.type = type;
         osc.frequency.value = freq;
-        gain.gain.value = this.volume * 0.14;
+        gain.gain.value = this.volume * gainScale;
         osc.connect(gain);
-        gain.connect(this.ctx.destination);
+        gain.connect(ctx.destination);
         osc.start();
-        gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + duration);
-        osc.stop(this.ctx.currentTime + duration);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+        osc.stop(ctx.currentTime + duration);
       } catch (_) {
         // Ignore audio context errors on restricted browsers
       }
+    },
+    select() {
+      this.play(560, 0.07, "sine", 0.12);
+    },
+    route() {
+      this.play(440, 0.06, "triangle", 0.1);
+      setTimeout(() => this.play(620, 0.07, "triangle", 0.1), 50);
+    },
+    evac() {
+      this.play(523.25, 0.09, "sine", 0.14);
+      setTimeout(() => this.play(659.25, 0.1, "sine", 0.14), 70);
+      setTimeout(() => this.play(783.99, 0.16, "sine", 0.14), 140);
+    },
+    victory() {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => {
+        setTimeout(() => this.play(n, 0.22, "triangle", 0.16), i * 110);
+      });
+    },
+    startMusic() {
+      if (this.musicTimer || !this.enabled) return;
+      const bass = [130.81, 130.81, 146.83, 164.81, 130.81, 196.0, 164.81, 146.83];
+      this.musicTimer = setInterval(() => {
+        if (!this.enabled || this.volume <= 0) return;
+        const note = bass[this.musicStep % bass.length];
+        this.musicStep++;
+        this.play(note, 0.42, "sine", 0.035);
+      }, 650);
+    },
+    stopMusic() {
+      if (this.musicTimer) {
+        clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+    },
+    syncMuteUI() {
+      if (btnMuteToggle) {
+        btnMuteToggle.textContent = this.enabled ? "🔊" : "🔇";
+        btnMuteToggle.title = this.enabled ? "Mute Audio" : "Unmute Audio";
+      }
+      if (chkSfxEnabled) chkSfxEnabled.checked = this.enabled;
     }
   };
 
@@ -790,6 +843,7 @@
         addPopup(civ.x, civ.y - 8, "+SAFE!", "#4ade80");
         spawnBurst(civ.x, civ.y, "#4ade80", 14);
         state.rings.push({ x: civ.x, y: civ.y, r: 8, life: 0.6, maxLife: 0.6, color: "#4ade80" });
+        audio.evac();
         updateUI();
         continue;
       }
@@ -973,6 +1027,7 @@
     const isLast = state.levelIndex >= LEVELS.length - 1;
 
     if (result === "won") {
+      audio.victory();
       overlayTitle.textContent =
         state.levelIndex === 0
           ? "Level 1 Victory!"
@@ -1649,6 +1704,7 @@
           ? `${count} civilian${count > 1 ? "s" : ""} selected — click map destinations to plot a route (Shift+Click to add/remove, right-click to clear).`
           : "Selection cleared. Click any civilian to plan their route.";
       spawnBurst(clickedCiv.x, clickedCiv.y, "#38bdf8", 6);
+      audio.select();
       return;
     }
 
@@ -1679,6 +1735,7 @@
         const isSafeZone = state.grid[r][c] === TILE_EXIT;
         spawnBurst(dest.x, dest.y, isSafeZone ? "#22c55e" : "#38bdf8", isSafeZone ? 9 : 6);
         addPopup(dest.x, dest.y - 8, isSafeZone ? "→ SAFE" : `WP ${maxWp}`, isSafeZone ? "#4ade80" : "#7dd3fc");
+        audio.route();
         return;
       }
     }
@@ -1766,8 +1823,21 @@
   if (btnMenuPlay) {
     btnMenuPlay.addEventListener("click", () => {
       audio.play(660, 0.1);
+      audio.startMusic();
       if (mainMenu) mainMenu.hidden = true;
       loadLevel(state.levelIndex);
+    });
+  }
+  if (btnMuteToggle) {
+    btnMuteToggle.addEventListener("click", () => {
+      audio.enabled = !audio.enabled;
+      if (audio.enabled) {
+        audio.startMusic();
+        audio.play(580, 0.08);
+      } else {
+        audio.stopMusic();
+      }
+      audio.syncMuteUI();
     });
   }
   if (btnMenuHowTo) {
@@ -1797,7 +1867,13 @@
   if (chkSfxEnabled) {
     chkSfxEnabled.addEventListener("change", (e) => {
       audio.enabled = e.target.checked;
-      if (audio.enabled) audio.play(580, 0.08);
+      if (audio.enabled) {
+        audio.startMusic();
+        audio.play(580, 0.08);
+      } else {
+        audio.stopMusic();
+      }
+      audio.syncMuteUI();
     });
   }
   if (rngVolume) {
