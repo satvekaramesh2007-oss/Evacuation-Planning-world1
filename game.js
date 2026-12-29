@@ -13,6 +13,15 @@
   const TILE_EXIT = 2;
   const TILE_BARRIER = 3;
 
+  const ROUTE_COLORS = [
+    "#38bdf8", // cyan
+    "#fbbf24", // amber
+    "#a78bfa", // violet
+    "#f472b6", // pink
+    "#2dd4bf", // teal
+    "#fb923c"  // orange
+  ];
+
   const TOOL_HINTS = {
     beacon: "<strong>Guide:</strong> Click or drag to place directional beacons that pull civilians along a safe route.",
     barrier: "<strong>Barrier:</strong> Place temporary fire doors to slow spreading flames and redirect crowds.",
@@ -273,7 +282,8 @@
           status: "waiting", // waiting | moving | evacuated
           evacuated: false,
           bob: Math.random() * Math.PI * 2,
-          path: [] // custom clicked destination waypoints [{x, y}]
+          path: [], // custom clicked destination waypoints [{x, y}]
+          routeColor: ROUTE_COLORS[(id - 2) % ROUTE_COLORS.length]
         });
       }
     }
@@ -642,15 +652,17 @@
         }
       }
 
-      // Influence from nearby guide beacons
+      // Influence from nearby guide beacons (only when not following an explicit custom route)
       let bx = 0;
       let by = 0;
-      for (const b of state.beacons) {
-        const d = Math.hypot(b.x - civ.x, b.y - civ.y);
-        if (d < TILE * 2.8) {
-          const w = (1 - d / (TILE * 2.8)) * 1.45;
-          bx += b.dx * w;
-          by += b.dy * w;
+      if (!hasCustomPath) {
+        for (const b of state.beacons) {
+          const d = Math.hypot(b.x - civ.x, b.y - civ.y);
+          if (d < TILE * 2.8) {
+            const w = (1 - d / (TILE * 2.8)) * 1.45;
+            bx += b.dx * w;
+            by += b.dy * w;
+          }
         }
       }
 
@@ -1023,10 +1035,11 @@
       ctx.fill();
     }
 
-    // Draw planned evacuation paths for all civilians (selected path highlighted)
+    // Draw planned evacuation paths for all civilians (coloured lines, selected highlighted)
     for (const civ of state.civilians) {
       if (civ.evacuated || !civ.path || civ.path.length === 0) continue;
       const isSelected = state.selectedIds.has(civ.id);
+      const color = civ.routeColor || "#38bdf8";
 
       ctx.save();
       ctx.beginPath();
@@ -1034,21 +1047,32 @@
       for (const wp of civ.path) {
         ctx.lineTo(wp.x, wp.y);
       }
-      ctx.strokeStyle = isSelected ? "#38bdf8" : "rgba(56, 189, 248, 0.35)";
-      ctx.lineWidth = isSelected ? 3 : 1.5;
+
+      // Soft outer glow for selected routes
+      if (isSelected) {
+        ctx.globalAlpha = 0.25;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = isSelected ? 1 : 0.55;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isSelected ? 3 : 2;
       ctx.setLineDash([7, 5]);
-      ctx.lineDashOffset = -state.elapsed * 24;
+      ctx.lineDashOffset = -state.elapsed * 26;
       ctx.stroke();
       ctx.setLineDash([]);
 
       // Waypoint markers
       civ.path.forEach((wp, idx) => {
-        ctx.fillStyle = isSelected ? "#0ea5e9" : "rgba(56, 189, 248, 0.5)";
+        ctx.globalAlpha = isSelected ? 1 : 0.7;
+        ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(wp.x, wp.y, isSelected ? 8 : 4, 0, Math.PI * 2);
+        ctx.arc(wp.x, wp.y, isSelected ? 8 : 4.5, 0, Math.PI * 2);
         ctx.fill();
         if (isSelected) {
-          ctx.strokeStyle = "#e0f2fe";
+          ctx.strokeStyle = "#f8fafc";
           ctx.lineWidth = 1.5;
           ctx.stroke();
           ctx.fillStyle = "#061325";
@@ -1275,8 +1299,9 @@
             if (sel.path.length > maxWp) maxWp = sel.path.length;
           }
         }
-        spawnBurst(dest.x, dest.y, "#38bdf8", 6);
-        addPopup(dest.x, dest.y - 8, `WP ${maxWp}`, "#7dd3fc");
+        const isSafeZone = state.grid[r][c] === TILE_EXIT;
+        spawnBurst(dest.x, dest.y, isSafeZone ? "#22c55e" : "#38bdf8", isSafeZone ? 9 : 6);
+        addPopup(dest.x, dest.y - 8, isSafeZone ? "→ SAFE" : `WP ${maxWp}`, isSafeZone ? "#4ade80" : "#7dd3fc");
         return;
       }
     }
