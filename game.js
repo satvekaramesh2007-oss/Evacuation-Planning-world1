@@ -711,24 +711,34 @@
       }
 
       const speed = civ.speed * (1 + civ.panic * 0.25);
-      const nextX = civ.x + dirX * speed * scaledDt;
-      const nextY = civ.y + dirY * speed * scaledDt;
+      const targetVx = dirX * speed;
+      const targetVy = dirY * speed;
+      const accel = Math.min(1, scaledDt * 10);
+      civ.vx += (targetVx - civ.vx) * accel;
+      civ.vy += (targetVy - civ.vy) * accel;
+
+      const nextX = civ.x + civ.vx * scaledDt;
+      const nextY = civ.y + civ.vy * scaledDt;
       const prevX = civ.x;
       const prevY = civ.y;
 
-      // Axis-separated wall collision
-      const radius = 6.5;
-      if (
-        !isSolid(Math.floor((nextX - radius) / TILE), Math.floor(civ.y / TILE)) &&
-        !isSolid(Math.floor((nextX + radius) / TILE), Math.floor(civ.y / TILE))
-      ) {
+      // 4-corner bounding-circle collision check against buildings and blocked pathways
+      const radius = 7;
+      const canOccupy = (px, py) =>
+        !isSolid(Math.floor((px - radius) / TILE), Math.floor((py - radius) / TILE)) &&
+        !isSolid(Math.floor((px + radius) / TILE), Math.floor((py - radius) / TILE)) &&
+        !isSolid(Math.floor((px - radius) / TILE), Math.floor((py + radius) / TILE)) &&
+        !isSolid(Math.floor((px + radius) / TILE), Math.floor((py + radius) / TILE));
+
+      if (canOccupy(nextX, civ.y)) {
         civ.x = nextX;
+      } else {
+        civ.vx = 0;
       }
-      if (
-        !isSolid(Math.floor(civ.x / TILE), Math.floor((nextY - radius) / TILE)) &&
-        !isSolid(Math.floor(civ.x / TILE), Math.floor((nextY + radius) / TILE))
-      ) {
+      if (canOccupy(civ.x, nextY)) {
         civ.y = nextY;
+      } else {
+        civ.vy = 0;
       }
 
       const moved = Math.hypot(civ.x - prevX, civ.y - prevY);
